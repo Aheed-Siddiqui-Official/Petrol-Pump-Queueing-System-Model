@@ -1,21 +1,13 @@
 // ============================================================================
-// Petrol Pump Queueing System - Web Interface Controller
-// Manages:
+// Petrol Pump Queueing System - Web Controller & SVG Visualizer
+// Unified single-source-of-truth controller communicating with C# backend:
 //   1. Tab Navigation (Analytical Models vs Discrete Simulator)
-//   2. Analytical Queueing Calculator (M/M/1, M/G/1, G/G/1)
-//   3. Discrete-Event Simulator (M/M/1, M/M/2 with Trace Table & Gantt Chart)
+//   2. Analytical Queueing Calculator (M/M/1, M/M/c, M/G/1, M/G/c, G/G/1, G/G/c)
+//   3. Discrete-Event Simulator (12 combinations, FCFS & Non-preemptive Priority)
+//   4. Interactive Visualizations (Gantt Chart + 4 Compulsory Graphs)
 // ============================================================================
 
 const $ = (id) => document.getElementById(id);
-
-// ----------------------------------------------------------------------------
-// Analytical Models Setup
-// ----------------------------------------------------------------------------
-const ANALYTICAL_MODELS = [
-  ['GG1', 'G/G/1 (General arrivals & service — Confirmed Empirical Fit)'],
-  ['MG1', 'M/G/1 (Poisson arrivals, General service variance)'],
-  ['MM1', 'M/M/1 (Poisson arrivals, Exponential service)']
-];
 
 const METRIC_CONFIG = {
   rho: { icon: '⚡', label: 'Utilization (ρ)', desc: 'Pump capacity load fraction', colorClass: 'metric-rho' },
@@ -26,19 +18,15 @@ const METRIC_CONFIG = {
   p0:  { icon: '💤', label: 'Idle Probability (P₀)', desc: 'Probability pump has zero customers', colorClass: 'metric-p0' }
 };
 
-// ----------------------------------------------------------------------------
-// Simulator State
-// ----------------------------------------------------------------------------
 const simState = {
-  model: 'MM1',       // 'MM1' or 'MM2'
-  timeUnit: 'seconds',// 'seconds', 'minutes', 'hours'
-  arrType: 'time',    // 'time' or 'rate'
-  svcType: 'time'     // 'time' or 'rate'
+  model: 'MM1',
+  servers: 1,
+  timeUnit: 'seconds',
+  priorityMode: 'None', // 'None' (FCFS) or 'Priority'
+  arrType: 'time',
+  svcType: 'time'
 };
 
-// ----------------------------------------------------------------------------
-// Initialization
-// ----------------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', () => {
   setupTabs();
   setupAnalyticalCalculator();
@@ -63,14 +51,11 @@ function setupTabs() {
 }
 
 // ----------------------------------------------------------------------------
-// Analytical Calculator Functions
+// TAB 1: Analytical Queueing Calculator
 // ----------------------------------------------------------------------------
 function setupAnalyticalCalculator() {
   const modelSelect = $('model');
   if (modelSelect) {
-    modelSelect.innerHTML = ANALYTICAL_MODELS
-      .map(([val, text]) => `<option value="${val}" ${val === 'GG1' ? 'selected' : ''}>${text}</option>`)
-      .join('');
     modelSelect.addEventListener('change', refreshAnalyticalForm);
   }
 
@@ -81,19 +66,11 @@ function setupAnalyticalCalculator() {
   $('displayUnit')?.addEventListener('change', refreshAnalyticalForm);
 
   $('calcBtn')?.addEventListener('click', handleCalculateAnalytical);
+  $('loadPresetAnalyticalBtn')?.addEventListener('click', loadPresetAnalytical);
   $('clearBtn')?.addEventListener('click', clearAnalyticalForm);
   $('toggleStepsBtn')?.addEventListener('click', toggleStepsVisibility);
 
   refreshAnalyticalForm();
-}
-
-function toggleStepsVisibility() {
-  const stepsList = $('stepsList');
-  const btn = $('toggleStepsBtn');
-  if (!stepsList || !btn) return;
-  const isHidden = stepsList.style.display === 'none';
-  stepsList.style.display = isHidden ? 'flex' : 'none';
-  btn.textContent = isHidden ? 'Hide Steps' : 'Show Steps';
 }
 
 function refreshAnalyticalForm() {
@@ -103,12 +80,17 @@ function refreshAnalyticalForm() {
   const arrUnit = $('arrUnit')?.value || 'minutes';
   const svcUnit = $('svcUnit')?.value || 'minutes';
 
+  // Show servers input for multi-server models
+  const isMultiServer = ['MMC', 'MGC', 'GGC'].includes(model);
+  const serversGroup = $('serversGroup');
+  if (serversGroup) serversGroup.hidden = !isMultiServer;
+
   // Toggle Standard Deviation inputs
   const arrSdRow = $('arrSdRow');
   if (arrSdRow) arrSdRow.hidden = !model.startsWith('GG');
 
   const svcSdRow = $('svcSdRow');
-  if (svcSdRow) svcSdRow.hidden = (model === 'MM1');
+  if (svcSdRow) svcSdRow.hidden = (model === 'MM1' || model === 'MMC');
 
   // Dynamic labels
   const arrValueLabel = $('arrValueLabel');
@@ -124,166 +106,132 @@ function refreshAnalyticalForm() {
       ? `Service rate μ (vehicles / ${svcUnit.slice(0, -1)})`
       : `Mean service time (${svcUnit})`;
   }
-
-  const arrLegend = $('arrLegend');
-  if (arrLegend) {
-    arrLegend.textContent = model === 'GG1'
-      ? 'Arrival Process (General Distribution G)'
-      : 'Arrival Process (Poisson M)';
-  }
-
-  const svcLegend = $('svcLegend');
-  if (svcLegend) {
-    svcLegend.textContent = model === 'MM1'
-      ? 'Service Process (Exponential M)'
-      : 'Service Process (General Distribution G)';
-  }
 }
 
 async function handleCalculateAnalytical() {
-  clearAnalyticalResults();
-  const msgEl = $('message');
-  const statusEl = $('systemStatus');
+  const model = $('model').value;
+  const isMultiServer = ['MMC', 'MGC', 'GGC'].includes(model);
+  const servers = isMultiServer ? Math.max(1, parseInt($('serversInput')?.value || '2', 10)) : 1;
+  const displayUnit = $('displayUnit').value;
+
+  const arrVal = parseFloat($('arrValue')?.value);
+  const arrSd = parseFloat($('arrSd')?.value);
+  const svcVal = parseFloat($('svcValue')?.value);
+  const svcSd = parseFloat($('svcSd')?.value);
+
+  if (!arrVal || arrVal <= 0 || !svcVal || svcVal <= 0) {
+    showAnalyticalError('Please enter valid positive values for arrival and service.');
+    return;
+  }
+
+  const payload = {
+    model,
+    servers,
+    displayUnit,
+    arrival: {
+      unit: $('arrUnit').value,
+      type: $('arrType').value,
+      value: arrVal,
+      sd: isNaN(arrSd) ? 0 : arrSd
+    },
+    service: {
+      unit: $('svcUnit').value,
+      type: $('svcType').value,
+      value: svcVal,
+      sd: isNaN(svcSd) ? 0 : svcSd
+    }
+  };
 
   try {
-    const input = {
-      model: $('model').value,
-      displayUnit: $('displayUnit').value,
-      arrival: {
-        unit: $('arrUnit').value,
-        type: $('arrType').value,
-        value: parseFloat($('arrValue').value),
-        sd: parseFloat($('arrSd').value) || 0
-      },
-      service: {
-        unit: $('svcUnit').value,
-        type: $('svcType').value,
-        value: parseFloat($('svcValue').value),
-        sd: parseFloat($('svcSd').value) || 0
-      }
-    };
+    const res = await fetch('/api/calculate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
 
-    if (statusEl) {
-      statusEl.textContent = 'Calculating...';
-      statusEl.className = 'status-badge status-ready';
-    }
-
-    let data;
-    try {
-      const resp = await fetch('/api/calculate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input)
-      });
-      if (resp.ok) {
-        data = await resp.json();
-      } else {
-        const err = await resp.json();
-        throw new Error(err.error || 'Backend calculation error.');
-      }
-    } catch {
-      // Offline / fallback to client-side engine
-      data = window.queueModels.calculate(input);
+    const data = await res.json();
+    if (!res.ok) {
+      showAnalyticalError(data.error || 'Calculation failed.');
+      return;
     }
 
     renderAnalyticalResults(data);
-
-    if (statusEl) {
-      statusEl.textContent = 'Operational';
-      statusEl.className = 'status-badge status-stable';
-    }
-    if (msgEl) msgEl.hidden = true;
-
   } catch (err) {
-    if (msgEl) {
-      msgEl.hidden = false;
-      msgEl.textContent = err.message || 'Could not calculate results. Please check your inputs.';
-      msgEl.className = 'message error';
-    }
-    if (statusEl) {
-      statusEl.textContent = 'Error';
-      statusEl.className = 'status-badge status-unstable';
-    }
+    showAnalyticalError('Network or server error: ' + err.message);
   }
 }
 
 function renderAnalyticalResults(data) {
-  const results = Array.isArray(data.results) ? data.results : [];
-  const rhoItem = results.find((r) => r.key === 'rho');
+  $('message').hidden = true;
+  $('gaugeBox').hidden = false;
+  $('cards').hidden = false;
+
+  const rhoItem = data.results.find((r) => r.key === 'rho');
   const rho = rhoItem ? rhoItem.value : 0;
+  const pct = Math.min(100, Math.max(0, rho * 100));
 
-  // Gauge
-  const gaugeBox = $('gaugeBox');
-  const gaugeFill = $('gaugeFill');
-  const gaugeText = $('gaugeText');
-  const gaugePill = $('gaugeStatusPill');
+  $('gaugeFill').style.width = pct + '%';
+  $('gaugeText').textContent = pct.toFixed(1) + '%';
 
-  if (gaugeBox) gaugeBox.hidden = false;
-  if (gaugeFill) gaugeFill.style.width = `${Math.min(100, Math.max(0, rho * 100)).toFixed(1)}%`;
-  if (gaugeText) gaugeText.textContent = `${(rho * 100).toFixed(1)}%`;
+  const statusPill = $('gaugeStatusPill');
+  const systemStatus = $('systemStatus');
 
-  if (gaugePill) {
-    if (rho >= 0.95) {
-      gaugePill.textContent = 'Near Capacity';
-      gaugePill.className = 'gauge-pill pill-danger';
-    } else if (rho >= 0.75) {
-      gaugePill.textContent = 'Moderate Congestion';
-      gaugePill.className = 'gauge-pill pill-warn';
-    } else {
-      gaugePill.textContent = 'Optimal Flow';
-      gaugePill.className = 'gauge-pill pill-ok';
-    }
+  if (rho >= 1.0 || !data.isStable) {
+    $('gaugeFill').style.background = 'linear-gradient(90deg, #f59e0b, #ef4444)';
+    statusPill.className = 'gauge-pill pill-hot';
+    statusPill.textContent = 'Overloaded (ρ ≥ 1.0)';
+    systemStatus.className = 'status-badge status-unstable';
+    systemStatus.textContent = 'Unstable in Theory';
+  } else if (rho >= 0.85) {
+    $('gaugeFill').style.background = 'linear-gradient(90deg, #eab308, #f97316)';
+    statusPill.className = 'gauge-pill pill-warn';
+    statusPill.textContent = 'Heavy Load';
+    systemStatus.className = 'status-badge status-warn';
+    systemStatus.textContent = 'Heavy Congestion';
+  } else {
+    $('gaugeFill').style.background = 'linear-gradient(90deg, #10b981, #ffd500)';
+    statusPill.className = 'gauge-pill pill-ok';
+    statusPill.textContent = 'Optimal Flow';
+    systemStatus.className = 'status-badge status-ready';
+    systemStatus.textContent = 'Operational';
   }
 
-  // 6 Result Cards
-  const cardsEl = $('cards');
-  if (cardsEl) {
-    const targetKeys = ['rho', 'L', 'Lq', 'W', 'Wq', 'p0'];
-    const filteredResults = targetKeys
-      .map((k) => results.find((r) => r.key === k))
-      .filter(Boolean);
-
-    cardsEl.innerHTML = filteredResults.map((item) => {
-      const cfg = METRIC_CONFIG[item.key] || { icon: '📊', label: item.label, desc: '', colorClass: '' };
-      const valStr = typeof item.value === 'number' ? Number(item.value.toFixed(4)) : item.value;
-      const unitStr = item.unit ? `<span class="card-unit">${item.unit}</span>` : '';
-
-      return `
-        <div class="card ${cfg.colorClass}">
-          <div class="card-top">
-            <span class="card-icon">${cfg.icon}</span>
-            <span class="card-title">${cfg.label}</span>
-          </div>
-          <div class="card-body">
-            <strong class="card-val">${valStr}</strong> ${unitStr}
-          </div>
-          <div class="card-desc">${cfg.desc}</div>
+  // Render Metric Cards
+  const cardsHtml = data.results.map((item) => {
+    const meta = METRIC_CONFIG[item.key] || { icon: '📊', label: item.label, desc: '', colorClass: '' };
+    return `
+      <div class="card ${meta.colorClass}">
+        <div class="card-head">
+          <span class="card-icon">${meta.icon}</span>
+          <span class="card-label">${meta.label}</span>
         </div>
-      `;
-    }).join('');
-  }
+        <div class="card-val">${item.value.toFixed(4)} <span class="card-unit">${item.unit}</span></div>
+        <div class="card-desc">${meta.desc}</div>
+      </div>
+    `;
+  }).join('');
+  $('cards').innerHTML = cardsHtml;
 
-  // Step-by-step
+  // Render Derivation Steps
   const stepsBox = $('stepsBox');
   const stepsList = $('stepsList');
-  const toggleBtn = $('toggleStepsBtn');
-  if (stepsBox && stepsList && Array.isArray(data.steps) && data.steps.length > 0) {
+  if (data.steps && data.steps.length > 0) {
     stepsBox.hidden = false;
-    stepsList.style.display = 'flex';
-    if (toggleBtn) toggleBtn.textContent = 'Hide Steps';
-    stepsList.innerHTML = data.steps.map((s) => `<li><span>${s}</span></li>`).join('');
+    stepsList.innerHTML = data.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join('');
+  } else {
+    stepsBox.hidden = true;
   }
 }
 
-function clearAnalyticalResults() {
-  const gaugeBox = $('gaugeBox');
-  if (gaugeBox) gaugeBox.hidden = true;
-  const cards = $('cards');
-  if (cards) cards.innerHTML = '';
-  const stepsBox = $('stepsBox');
-  if (stepsBox) stepsBox.hidden = true;
-  const stepsList = $('stepsList');
-  if (stepsList) stepsList.innerHTML = '';
+function showAnalyticalError(msg) {
+  $('message').hidden = false;
+  $('message').textContent = '⚠️ ' + msg;
+  $('message').style.color = '#f87171';
+  $('gaugeBox').hidden = true;
+  $('cards').hidden = true;
+  $('stepsBox').hidden = true;
+  $('systemStatus').className = 'status-badge status-unstable';
+  $('systemStatus').textContent = 'Error';
 }
 
 function clearAnalyticalForm() {
@@ -291,351 +239,693 @@ function clearAnalyticalForm() {
   $('arrSd').value = '';
   $('svcValue').value = '';
   $('svcSd').value = '';
-  clearAnalyticalResults();
+  $('message').hidden = false;
+  $('message').textContent = 'Enter arrival and service parameters on the left and click Calculate Metrics.';
+  $('message').style.color = 'var(--muted)';
+  $('gaugeBox').hidden = true;
+  $('cards').hidden = true;
+  $('stepsBox').hidden = true;
+  $('systemStatus').className = 'status-badge status-ready';
+  $('systemStatus').textContent = 'Ready';
+}
 
-  const msg = $('message');
-  if (msg) {
-    msg.hidden = false;
-    msg.textContent = 'Enter arrival and service values on the left and click Calculate Metrics.';
-    msg.className = 'message';
-  }
-  const status = $('systemStatus');
-  if (status) {
-    status.textContent = 'Ready';
-    status.className = 'status-badge status-ready';
+async function loadPresetAnalytical() {
+  try {
+    const res = await fetch('/api/petrol-data');
+    const preset = await res.json();
+    $('model').value = 'GG1';
+    $('arrUnit').value = 'seconds';
+    $('arrType').value = 'time';
+    $('arrValue').value = preset.interArrival.meanSec.toFixed(2);
+    $('arrSd').value = preset.interArrival.sdSec.toFixed(2);
+    $('svcUnit').value = 'seconds';
+    $('svcType').value = 'time';
+    $('svcValue').value = preset.service.meanSec.toFixed(2);
+    $('svcSd').value = preset.service.sdSec.toFixed(2);
+    $('displayUnit').value = 'minutes';
+    refreshAnalyticalForm();
+    await handleCalculateAnalytical();
+  } catch (e) {
+    showAnalyticalError('Failed to load empirical baseline: ' + e.message);
   }
 }
 
+function toggleStepsVisibility() {
+  const stepsList = $('stepsList');
+  const btn = $('toggleStepsBtn');
+  if (!stepsList || !btn) return;
+  const isHidden = stepsList.style.display === 'none';
+  stepsList.style.display = isHidden ? 'flex' : 'none';
+  btn.textContent = isHidden ? 'Hide Steps' : 'Show Steps';
+}
+
 // ----------------------------------------------------------------------------
-// Discrete-Event Simulator Functions
+// TAB 2: Discrete-Event Simulator
 // ----------------------------------------------------------------------------
 function setupDiscreteSimulator() {
-  // Model Toggle Buttons (MM1 vs MM2)
-  const modelBtns = document.querySelectorAll('[data-sim-model]');
+  // Model selector toggles
+  const modelBtns = document.querySelectorAll('.model-toggle-btn');
   modelBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       modelBtns.forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       simState.model = btn.dataset.simModel;
-      updateSimLabels();
+
+      // Adjust servers default based on model
+      const isMulti = ['MMC', 'MGC', 'GGC'].includes(simState.model);
+      $('simServers').value = isMulti ? '2' : '1';
+      syncSimDistributions();
     });
   });
 
-  // Time Unit Toggle Buttons
-  const unitBtns = document.querySelectorAll('#simTimeUnitGroup .btn-toggle');
-  unitBtns.forEach((btn) => {
+  // Time unit toggle
+  const timeBtns = $('simTimeUnitGroup')?.querySelectorAll('.btn-toggle');
+  timeBtns?.forEach((btn) => {
     btn.addEventListener('click', () => {
-      unitBtns.forEach((b) => b.classList.remove('active'));
+      timeBtns.forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       simState.timeUnit = btn.dataset.unit;
       updateSimLabels();
     });
   });
 
-  // Arrival Type Toggle Buttons
-  const arrTypeBtns = document.querySelectorAll('#simArrTypeGroup .btn-toggle');
-  arrTypeBtns.forEach((btn) => {
+  // Priority toggle
+  const prioBtns = $('simPriorityGroup')?.querySelectorAll('.btn-toggle');
+  prioBtns?.forEach((btn) => {
     btn.addEventListener('click', () => {
-      arrTypeBtns.forEach((b) => b.classList.remove('active'));
+      prioBtns.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      simState.priorityMode = btn.dataset.prio;
+    });
+  });
+
+  // Rate/Time toggles
+  $('simArrTypeGroup')?.querySelectorAll('.btn-toggle').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('simArrTypeGroup').querySelectorAll('.btn-toggle').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       simState.arrType = btn.dataset.type;
       updateSimLabels();
     });
   });
 
-  // Service Type Toggle Buttons
-  const svcTypeBtns = document.querySelectorAll('#simSvcTypeGroup .btn-toggle');
-  svcTypeBtns.forEach((btn) => {
+  $('simSvcTypeGroup')?.querySelectorAll('.btn-toggle').forEach((btn) => {
     btn.addEventListener('click', () => {
-      svcTypeBtns.forEach((b) => b.classList.remove('active'));
+      $('simSvcTypeGroup').querySelectorAll('.btn-toggle').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       simState.svcType = btn.dataset.type;
       updateSimLabels();
     });
   });
 
-  // Action Buttons
-  $('runSimBtn')?.addEventListener('click', handleRunSimulation);
-  $('clearSimBtn')?.addEventListener('click', clearSimulator);
-  $('copyTraceBtn')?.addEventListener('click', copyTraceTableToClipboard);
+  // Distribution changes
+  $('simArrDist')?.addEventListener('change', updateDistExtraFields);
+  $('simSvcDist')?.addEventListener('change', updateDistExtraFields);
 
+  // Buttons
+  $('runSimBtn')?.addEventListener('click', handleRunSimulation);
+  $('testPriorityBtn')?.addEventListener('click', handleRunPriorityTest);
+  $('loadPresetSimBtn')?.addEventListener('click', loadPresetSimulator);
+  $('clearSimBtn')?.addEventListener('click', clearSimulator);
+  $('copyTraceBtn')?.addEventListener('click', copyTraceTable);
+
+  syncSimDistributions();
   updateSimLabels();
 }
 
-function updateSimLabels() {
-  const u = simState.timeUnit;
-  const uShort = u === 'seconds' ? 'sec' : (u === 'minutes' ? 'min' : 'hr');
+function syncSimDistributions() {
+  const model = simState.model;
+  const arrDist = $('simArrDist');
+  const svcDist = $('simSvcDist');
+  if (!arrDist || !svcDist) return;
 
-  // Arrival label
-  const arrLabel = $('simArrLabel');
-  const arrHint = $('simArrHint');
-  if (arrLabel) {
-    arrLabel.textContent = simState.arrType === 'rate'
-      ? `Arrival rate λ (vehicles / ${uShort})`
-      : `Mean inter-arrival time (${uShort})`;
+  if (model.startsWith('MM')) {
+    arrDist.value = 'Exponential';
+    svcDist.value = 'Exponential';
+  } else if (model.startsWith('MG')) {
+    arrDist.value = 'Exponential';
+    if (svcDist.value === 'Exponential') svcDist.value = 'Uniform';
+  } else if (model.startsWith('GG')) {
+    if (arrDist.value === 'Exponential') arrDist.value = 'Uniform';
+    if (svcDist.value === 'Exponential') svcDist.value = 'Uniform';
   }
-  if (arrHint) {
-    arrHint.textContent = simState.arrType === 'rate'
-      ? `Poisson arrival rate λ. Mean inter-arrival = 1/λ ${uShort}.`
-      : `Exponential inter-arrival mean time (${uShort}).`;
+  updateDistExtraFields();
+}
+
+function updateDistExtraFields() {
+  const arrDist = $('simArrDist')?.value || 'Exponential';
+  const svcDist = $('simSvcDist')?.value || 'Exponential';
+
+  const arrExtra = $('simArrExtraRow');
+  const svcExtra = $('simSvcExtraRow');
+
+  if (arrExtra) {
+    arrExtra.hidden = (arrDist === 'Exponential' || arrDist === 'Deterministic');
+    const pA = $('simArrParamALabel');
+    const pB = $('simArrParamBLabel');
+    if (pA && pB) {
+      if (arrDist === 'Uniform') { pA.textContent = 'Min (a)'; pB.textContent = 'Max (b)'; }
+      else if (arrDist === 'Gamma') { pA.textContent = 'Shape (k)'; pB.textContent = 'Scale (θ) / Std Dev'; }
+      else { pA.textContent = 'Param A'; pB.textContent = 'Std Dev (σ)'; }
+    }
   }
 
-  // Service label
-  const svcLabel = $('simSvcLabel');
-  const svcHint = $('simSvcHint');
-  if (svcLabel) {
-    svcLabel.textContent = simState.svcType === 'rate'
-      ? `Service rate μ (vehicles / ${uShort})`
-      : `Mean service time (${uShort})`;
-  }
-  if (svcHint) {
-    svcHint.textContent = simState.svcType === 'rate'
-      ? `Service rate μ per pump. Mean service = 1/μ ${uShort}.`
-      : `Exponential service mean time per pump (${uShort}).`;
+  if (svcExtra) {
+    svcExtra.hidden = (svcDist === 'Exponential' || svcDist === 'Deterministic');
+    const pA = $('simSvcParamALabel');
+    const pB = $('simSvcParamBLabel');
+    if (pA && pB) {
+      if (svcDist === 'Uniform') { pA.textContent = 'Min (a)'; pB.textContent = 'Max (b)'; }
+      else if (svcDist === 'Gamma') { pA.textContent = 'Shape (k)'; pB.textContent = 'Scale (θ) / Std Dev'; }
+      else { pA.textContent = 'Param A'; pB.textContent = 'Std Dev (σ)'; }
+    }
   }
 }
 
+function updateSimLabels() {
+  const unit = simState.timeUnit.slice(0, -1);
+  const arrValLabel = $('simArrValLabel');
+  if (arrValLabel) {
+    arrValLabel.textContent = simState.arrType === 'rate'
+      ? `Arrival rate λ (veh / ${unit})`
+      : `Mean inter-arrival (${simState.timeUnit})`;
+  }
+
+  const svcValLabel = $('simSvcValLabel');
+  if (svcValLabel) {
+    svcValLabel.textContent = simState.svcType === 'rate'
+      ? `Service rate μ (veh / ${unit})`
+      : `Mean service time (${simState.timeUnit})`;
+  }
+
+  document.querySelectorAll('.sim-unit-txt').forEach((el) => {
+    el.textContent = unit;
+  });
+}
+
 async function handleRunSimulation() {
+  const servers = Math.max(1, parseInt($('simServers')?.value || '1', 10));
+  const customerCount = Math.max(1, parseInt($('simCustomerCount')?.value || '10', 10));
+  const seedVal = $('simSeed')?.value;
+  const seed = seedVal && seedVal.trim() !== '' ? parseInt(seedVal, 10) : null;
+
   const arrVal = parseFloat($('simArrValue')?.value);
   const svcVal = parseFloat($('simSvcValue')?.value);
 
-  if (!(arrVal > 0) || !(svcVal > 0)) {
-    alert('Please enter valid positive values for both Vehicle Arrival and Pump Service.');
+  if (!arrVal || arrVal <= 0 || !svcVal || svcVal <= 0) {
+    alert('Please enter valid positive values for arrival and service.');
     return;
   }
 
-  const custCount = parseInt($('simCustomerCount')?.value, 10) || 10;
-
-  const simRequest = {
+  const payload = {
     model: simState.model,
-    customerCount: custCount,
+    servers,
+    customerCount,
     timeUnit: simState.timeUnit,
-    seed: null,
+    priorityMode: simState.priorityMode,
+    seed,
     arrival: {
+      distType: $('simArrDist').value,
       unit: simState.timeUnit,
       type: simState.arrType,
-      value: arrVal
+      value: arrVal,
+      sd: parseFloat($('simArrParamB')?.value) || 0,
+      paramA: parseFloat($('simArrParamA')?.value) || null,
+      paramB: parseFloat($('simArrParamB')?.value) || null
     },
     service: {
+      distType: $('simSvcDist').value,
       unit: simState.timeUnit,
       type: simState.svcType,
-      value: svcVal
+      value: svcVal,
+      sd: parseFloat($('simSvcParamB')?.value) || 0,
+      paramA: parseFloat($('simSvcParamA')?.value) || null,
+      paramB: parseFloat($('simSvcParamB')?.value) || null
     }
   };
 
   try {
-    let data;
-    try {
-      const resp = await fetch('/api/simulate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(simRequest)
-      });
-      if (resp.ok) {
-        data = await resp.json();
-      } else {
-        const err = await resp.json();
-        throw new Error(err.error || 'Server simulation failed.');
-      }
-    } catch {
-      // Client-side fallback
-      data = window.queueModels.simulateQueue(simRequest);
+    const res = await fetch('/api/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      alert('Simulation error: ' + (data.error || 'Failed to simulate.'));
+      return;
     }
 
     renderSimulationResults(data);
-
   } catch (err) {
-    alert(`Simulation failed: ${err.message}`);
+    alert('Network or server error: ' + err.message);
+  }
+}
+
+async function handleRunPriorityTest() {
+  // Deterministic Professor / Viva Test:
+  // C1: Arr 0, Svc 10, Priority 2 (Normal)
+  // C2: Arr 1, Svc 2, Priority 3 (Low)
+  // C3: Arr 2, Svc 2, Priority 1 (High)
+  // Expected FCFS: C1 -> C2 -> C3
+  // Expected Priority: C1 -> C3 -> C2
+  const mode = simState.priorityMode; // None or Priority
+  try {
+    const res = await fetch(`/api/test-priority?mode=${mode}`);
+    const data = await res.json();
+    renderSimulationResults(data);
+    alert(`🧪 Priority Test Completed!\nScheduling Discipline: ${data.priorityMode}\nExecution Order:\n${data.rows.map(r => `C${r.customerId} (Start: ${r.serviceStartTime}s, End: ${r.serviceEndTime}s, Prio: ${r.priorityName})`).join('  ➜  ')}`);
+  } catch (err) {
+    alert('Priority test error: ' + err.message);
   }
 }
 
 function renderSimulationResults(data) {
-  const resPanel = $('simResultPanel');
-  if (resPanel) resPanel.hidden = false;
+  const panel = $('simResultPanel');
+  if (!panel) return;
+  panel.hidden = false;
 
-  const uShort = data.timeUnit === 'seconds' ? 'sec' : (data.timeUnit === 'minutes' ? 'min' : 'hr');
-  document.querySelectorAll('.sim-unit-txt').forEach((el) => { el.textContent = uShort; });
-
-  // Badges & Total Time
-  $('simModelBadge').textContent = data.model === 'MM2' ? 'M/M/2 (2 Pumps)' : 'M/M/1 (1 Pump)';
+  // Header
+  $('simModelBadge').textContent = `${data.model} (${data.servers} Server${data.servers > 1 ? 's' : ''})`;
+  $('simPrioBadge').textContent = data.priorityMode;
+  $('simPrioBadge').className = data.priorityMode.includes('Priority') ? 'sim-badge badge-prio prio-active' : 'sim-badge badge-prio';
   $('simTotalTime').textContent = data.totalSimulationTime.toFixed(2);
-  $('simTotalSimVal').textContent = data.totalSimulationTime.toFixed(2);
+  $('simThroughput').textContent = data.throughput.toFixed(4);
+  $('simCustomerCountVal').textContent = data.customerCount;
 
-  // Utilization Progress Bar
-  const utilPct = (data.simulatedUtilization * 100).toFixed(2);
-  $('simUtilVal').textContent = `${utilPct}%`;
-  $('simUtilFill').style.width = `${Math.min(100, Math.max(0, data.simulatedUtilization * 100)).toFixed(1)}%`;
-  $('simUtilFormula').textContent = `ρ = ΣService / (${data.servers} × T) • ${data.customerCount} vehicles simulated`;
+  // Utilization
+  const utilPct = (data.simulatedUtilization * 100).toFixed(1);
+  $('simUtilVal').textContent = utilPct + '%';
+  $('simUtilFill').style.width = Math.min(100, Math.max(0, data.simulatedUtilization * 100)) + '%';
+  $('simUtilFormula').textContent = `ρ = ΣService / (${data.servers} × T) • ${data.customerCount} customers`;
 
-  const sBreakdown = $('simServerBreakdown');
-  if (data.model === 'MM2' && data.server1Utilization !== null && data.server2Utilization !== null) {
-    sBreakdown.hidden = false;
-    sBreakdown.innerHTML = `Pump 1: <strong>${(data.server1Utilization * 100).toFixed(1)}%</strong> | Pump 2: <strong>${(data.server2Utilization * 100).toFixed(1)}%</strong>`;
-  } else {
-    sBreakdown.hidden = true;
-  }
+  // Server breakdown pills
+  const srvHtml = data.serverStats.map((s) => `
+    <span class="server-pill">Pump ${s.serverId}: <strong>${(s.utilization * 100).toFixed(1)}%</strong> (${s.customersServed} veh, idle: ${s.idleTime.toFixed(1)}${data.timeUnit.slice(0, 1)})</span>
+  `).join('');
+  $('simServerBreakdown').innerHTML = srvHtml;
 
-  // Theory vs Simulation Alert
-  const alertEl = $('simTheoryAlert');
-  if (alertEl) {
-    const theoRhoStr = data.theoreticalRho.toFixed(4);
-    if (!data.isTheoreticalStable) {
-      alertEl.className = 'sim-theory-alert alert-danger';
-      alertEl.innerHTML = `
-        <div class="alert-head">⚠️ Theoretical ρ = ${theoRhoStr} ≥ 1.0 — System is UNSTABLE in theory</div>
-        <p>In theory, arrivals exceed service capacity; queue grows infinitely in the long run. In this finite simulation run of ${data.customerCount} vehicles, simulated utilization was ${utilPct}%.</p>
-      `;
-    } else {
-      alertEl.className = 'sim-theory-alert alert-ok';
-      alertEl.innerHTML = `
-        <div class="alert-head">💡 Steady-State Theory Comparison: Theoretical ρ = ${theoRhoStr} (Stable)</div>
-        <div class="alert-compare-grid">
-          <div>Theoretical Lq: <strong>${data.theoreticalLq ?? '—'}</strong> vs Simulated Lq: <strong>${data.avgQueueLength}</strong></div>
-          <div>Theoretical Wq: <strong>${data.theoreticalWq ?? '—'}</strong> vs Simulated Wq: <strong>${data.avgWaitQueue} ${uShort}</strong></div>
-          <div>Theoretical L: <strong>${data.theoreticalL ?? '—'}</strong> vs Simulated L: <strong>${data.avgNumberSystem}</strong></div>
-          <div>Theoretical P₀: <strong>${data.theoreticalP0 ?? '—'}</strong> (Idle probability)</div>
-        </div>
-      `;
-    }
-  }
+  // Theory vs Simulation alert
+  renderTheoryComparison(data);
 
-  // 3 Category Metric Cards
+  // 4 Category Metric Cards
   $('simLqVal').textContent = data.avgQueueLength.toFixed(4);
   $('simWqVal').textContent = data.avgWaitQueue.toFixed(4);
-  $('simResponseTimeVal').textContent = data.avgWaitQueue.toFixed(4);
-
-  $('simLVal').textContent = data.avgNumberSystem.toFixed(4);
-  $('simWVal').textContent = data.avgTimeSystem.toFixed(4);
-
-  $('simAvgInterArrVal').textContent = data.avgInterArrivalTime.toFixed(2);
-  $('simAvgSvcVal').textContent = data.avgServiceTime.toFixed(2);
-  $('simWaitedVal').textContent = `${data.customersWaitedCount} / ${data.customerCount}`;
-  $('simWaitedPct').textContent = `(${data.customersWaitedPercent}%)`;
   $('simMaxWaitVal').textContent = data.maxWaitTime.toFixed(2);
   $('simMaxQueueVal').textContent = data.maxQueueLength;
 
-  // Trace Table
-  renderTraceTable(data.rows, data.model, uShort);
+  $('simLVal').textContent = data.avgNumberSystem.toFixed(4);
+  $('simWVal').textContent = data.avgTimeSystem.toFixed(4);
+  $('simTotalSimVal').textContent = data.totalSimulationTime.toFixed(2);
+  $('simWaitedVal').textContent = `${data.customersWaitedCount} / ${data.customerCount}`;
+  $('simWaitedPct').textContent = `(${data.customersWaitedPercent.toFixed(1)}%)`;
 
-  // Gantt Chart
-  renderGanttChart(data.rows, data.servers, data.totalSimulationTime, uShort);
+  $('simAvgInterArrVal').textContent = data.avgInterArrivalTime.toFixed(2);
+  $('simAvgSvcVal').textContent = data.avgServiceTime.toFixed(2);
+  const totalIdle = data.serverStats.reduce((acc, s) => acc + s.idleTime, 0);
+  $('simIdleTotalVal').textContent = totalIdle.toFixed(2);
+  $('simThroughputCard').textContent = data.throughput.toFixed(4);
 
-  // Scroll to results smoothly
-  resPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  // Priority List
+  const prioList = $('simPriorityList');
+  if (data.priorityStats && data.priorityStats.length > 0) {
+    prioList.innerHTML = data.priorityStats.map((p) => `
+      <div class="prio-stat-item">
+        <span class="prio-badge prio-${p.priority}">${p.priorityName} (P${p.priority})</span>
+        <span>Count: <strong>${p.count}</strong></span>
+        <span>Avg Wait: <strong>${p.avgWaitQueue.toFixed(2)} ${data.timeUnit.slice(0, -1)}</strong></span>
+        <span>Avg Turnaround: <strong>${p.avgTimeSystem.toFixed(2)} ${data.timeUnit.slice(0, -1)}</strong></span>
+      </div>
+    `).join('');
+  } else {
+    prioList.innerHTML = '<p class="sim-hint">FCFS discipline active: All customers served in arrival order.</p>';
+  }
+
+  // Simulation Trace Table
+  renderTraceTable(data.rows, data.timeUnit);
+
+  // 5 Compulsory Visualizations
+  renderGanttChart(data.rows, data.servers, data.totalSimulationTime, data.priorityMode.includes('Priority'));
+  renderWaitingTimeGraph(data.rows, data.timeUnit);
+  renderInterArrivalGraph(data.rows, data.timeUnit);
+  renderTurnaroundGraph(data.rows, data.timeUnit);
+  renderQueueStepGraph(data.queueStepHistory, data.totalSimulationTime, data.avgQueueLength, data.timeUnit);
+
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function renderTraceTable(rows, model, unitStr) {
+function renderTheoryComparison(data) {
+  const box = $('simTheoryAlert');
+  if (!box) return;
+
+  if (data.theoreticalRho === null || data.theoreticalRho === undefined) {
+    box.innerHTML = `<span class="theory-title">ℹ️ Discrete Simulation Completed:</span> ${data.customerCount} vehicles simulated across ${data.servers} server(s).`;
+    box.className = 'sim-theory-alert';
+    return;
+  }
+
+  const theoRho = data.theoreticalRho;
+  const simUtil = data.simulatedUtilization;
+
+  if (!data.isTheoreticalStable || theoRho >= 1.0) {
+    box.className = 'sim-theory-alert alert-unstable';
+    box.innerHTML = `
+      <div class="theory-title">⚠️ Theoretical Overload Alert (ρ = ${theoRho.toFixed(4)} ≥ 1.0)</div>
+      <p>In steady-state theory, arrival rate exceeds total server capacity. The theoretical queue grows indefinitely (Lq → ∞). In this finite-horizon simulation of ${data.customerCount} vehicles, simulated utilization was ${(simUtil * 100).toFixed(1)}% and max queue reached ${data.maxQueueLength} vehicles.</p>
+    `;
+  } else {
+    box.className = 'sim-theory-alert alert-stable';
+    box.innerHTML = `
+      <div class="theory-title">⚖️ Theory vs Simulation Benchmark (Stable System: ρ_theo = ${theoRho.toFixed(4)})</div>
+      <div class="theory-grid">
+        <span>Theoretical Lq: <strong>${data.theoreticalLq ? data.theoreticalLq.toFixed(3) : '—'}</strong> vs Simulated: <strong>${data.avgQueueLength.toFixed(3)}</strong></span>
+        <span>Theoretical Wq: <strong>${data.theoreticalWq ? data.theoreticalWq.toFixed(2) : '—'}</strong> vs Simulated: <strong>${data.avgWaitQueue.toFixed(2)}</strong></span>
+        <span>Theoretical L: <strong>${data.theoreticalL ? data.theoreticalL.toFixed(3) : '—'}</strong> vs Simulated: <strong>${data.avgNumberSystem.toFixed(3)}</strong></span>
+        <span>Theoretical W: <strong>${data.theoreticalW ? data.theoreticalW.toFixed(2) : '—'}</strong> vs Simulated: <strong>${data.avgTimeSystem.toFixed(2)}</strong></span>
+      </div>
+    `;
+  }
+}
+
+function renderTraceTable(rows, timeUnit) {
   const tbody = $('traceTableBody');
-  const thServer = $('thServer');
-  if (thServer) thServer.hidden = (model !== 'MM2');
+  if (!tbody) return;
 
-  $('traceSubTitle').textContent = `(${rows.length} vehicles, times in ${unitStr})`;
-
-  tbody.innerHTML = rows.map((r) => {
-    const isP2 = r.assignedServer === 'Pump 2';
-    const serverBadge = model === 'MM2'
-      ? `<td><span class="server-badge ${isP2 ? 'server-p2' : 'server-p1'}">${r.assignedServer}</span></td>`
-      : '';
-    const waitClass = r.waitInQueue > 0 ? 'cell-highlight-wait' : '';
+  const html = rows.map((r) => {
+    const pBadge = `<span class="prio-badge prio-${r.priority}">${r.priorityName}</span>`;
+    const rArr = r.randomArrival !== null && r.randomArrival !== undefined ? r.randomArrival.toFixed(4) : '—';
+    const rSvc = r.randomService !== null && r.randomService !== undefined ? r.randomService.toFixed(4) : '—';
 
     return `
       <tr>
-        <td class="col-id"><strong>${r.customerId}</strong></td>
-        <td>${r.randomArrival > 0 ? r.randomArrival.toFixed(5) : '—'}</td>
+        <td><strong>${r.customerId}</strong></td>
+        <td>${rArr}</td>
         <td>${r.interArrivalTime.toFixed(2)}</td>
-        <td class="col-clock">${r.arrivalTime.toFixed(2)}</td>
-        <td>${r.randomService.toFixed(5)}</td>
+        <td><strong>${r.arrivalTime.toFixed(2)}</strong></td>
+        <td>${rSvc}</td>
         <td>${r.serviceTime.toFixed(2)}</td>
-        ${serverBadge}
+        <td>${pBadge}</td>
+        <td><span class="server-tag">Pump ${r.assignedServer}</span></td>
         <td>${r.serviceStartTime.toFixed(2)}</td>
-        <td>${r.serviceEndTime.toFixed(2)}</td>
+        <td><strong>${r.serviceEndTime.toFixed(2)}</strong></td>
         <td>${r.timeInSystem.toFixed(2)}</td>
-        <td class="${waitClass}">${r.waitInQueue.toFixed(2)}</td>
+        <td><strong style="color: ${r.waitInQueue > 0 ? '#fbbf24' : '#10b981'}">${r.waitInQueue.toFixed(2)}</strong></td>
         <td>${r.serverIdleTime.toFixed(2)}</td>
       </tr>
     `;
   }).join('');
+
+  tbody.innerHTML = html;
+  $('traceSubTitle').textContent = `(${rows.length} vehicles, times in ${timeUnit})`;
 }
 
-function renderGanttChart(rows, servers, totalTime, unitStr) {
-  const chartEl = $('ganttChart');
-  if (!chartEl) return;
-
-  $('ganttSubTitle').textContent = `(Total simulated duration: ${totalTime.toFixed(2)} ${unitStr})`;
-
-  const serverCount = servers || 1;
-  let html = '';
-
-  for (let s = 1; s <= serverCount; s++) {
-    const sName = `Pump ${s}`;
-    const sRows = rows.filter((r) => r.assignedServer === sName || serverCount === 1);
-
-    html += `
-      <div class="gantt-lane">
-        <div class="gantt-lane-label">
-          <span class="server-badge ${s === 2 ? 'server-p2' : 'server-p1'}">${sName}</span>
-        </div>
-        <div class="gantt-track">
-    `;
-
-    sRows.forEach((r) => {
-      const leftPct = ((r.serviceStartTime / (totalTime || 1)) * 100).toFixed(2);
-      const widthPct = Math.max(0.8, ((r.serviceTime / (totalTime || 1)) * 100)).toFixed(2);
-
-      html += `
-        <div class="gantt-bar ${s === 2 ? 'bar-p2' : 'bar-p1'}"
-             style="left: ${leftPct}%; width: ${widthPct}%;"
-             title="Vehicle #${r.customerId} | Start: ${r.serviceStartTime}s | End: ${r.serviceEndTime}s | Svc: ${r.serviceTime}s">
-          <span class="bar-label">V${r.customerId} (${r.serviceTime}s)</span>
-        </div>
-      `;
-    });
-
-    html += `
-        </div>
-      </div>
-    `;
-  }
-
-  // Timeline Scale / Ticks
-  const ticks = [0, 0.25, 0.5, 0.75, 1.0];
-  html += `
-    <div class="gantt-scale">
-      <div class="gantt-lane-label"></div>
-      <div class="gantt-ticks">
-        ${ticks.map((t) => `<span>${(t * totalTime).toFixed(1)} ${unitStr}</span>`).join('')}
-      </div>
-    </div>
-  `;
-
-  chartEl.innerHTML = html;
-}
-
-function copyTraceTableToClipboard() {
+function copyTraceTable() {
   const table = $('traceTable');
   if (!table) return;
 
   let text = '';
-  for (const row of table.rows) {
-    const cells = Array.from(row.cells).map((c) => c.textContent.trim());
-    text += cells.join('\t') + '\n';
+  for (let row of table.rows) {
+    let rowText = [];
+    for (let cell of row.cells) {
+      rowText.push(cell.innerText.trim());
+    }
+    text += rowText.join('\t') + '\n';
   }
 
   navigator.clipboard.writeText(text).then(() => {
-    const btn = $('copyTraceBtn');
-    if (btn) {
-      const orig = btn.textContent;
-      btn.textContent = '✓ Copied!';
-      setTimeout(() => { btn.textContent = orig; }, 2000);
-    }
+    alert('✓ Simulation Trace Table copied to clipboard!');
   }).catch(() => {
-    alert('Failed to copy to clipboard.');
+    alert('Unable to copy table automatically.');
   });
+}
+
+async function loadPresetSimulator() {
+  try {
+    const res = await fetch('/api/petrol-data');
+    const preset = await res.json();
+    simState.model = 'GG1';
+    document.querySelectorAll('.model-toggle-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.simModel === 'GG1');
+    });
+
+    $('simServers').value = '1';
+    $('simCustomerCount').value = '15';
+    simState.timeUnit = 'seconds';
+    $('simTimeUnitGroup').querySelectorAll('.btn-toggle').forEach((b) => {
+      b.classList.toggle('active', b.dataset.unit === 'seconds');
+    });
+
+    $('simArrDist').value = 'Empirical';
+    $('simArrValue').value = preset.interArrival.meanSec.toFixed(2);
+    $('simArrParamB').value = preset.interArrival.sdSec.toFixed(2);
+
+    $('simSvcDist').value = 'Empirical';
+    $('simSvcValue').value = preset.service.meanSec.toFixed(2);
+    $('simSvcParamB').value = preset.service.sdSec.toFixed(2);
+
+    updateDistExtraFields();
+    updateSimLabels();
+    await handleRunSimulation();
+  } catch (err) {
+    alert('Failed to load empirical simulator preset: ' + err.message);
+  }
 }
 
 function clearSimulator() {
   $('simArrValue').value = '';
   $('simSvcValue').value = '';
-  const panel = $('simResultPanel');
-  if (panel) panel.hidden = true;
+  $('simSeed').value = '';
+  $('simResultPanel').hidden = true;
+}
+
+// ----------------------------------------------------------------------------
+// MANDATORY 5 VISUALIZATIONS (Gantt Chart & 4 Graphs)
+// ----------------------------------------------------------------------------
+
+// 1. Dynamic Gantt Chart (Lanes 1..c, priority color-coding, idle intervals)
+function renderGanttChart(rows, servers, totalSimTime, isPriority) {
+  const container = $('ganttChart');
+  if (!container) return;
+
+  if (totalSimTime <= 0) totalSimTime = 1;
+
+  let html = '<div class="gantt-lanes">';
+  for (let s = 1; s <= servers; s++) {
+    const sRows = rows.filter((r) => r.assignedServer === s).sort((a, b) => a.serviceStartTime - b.serviceStartTime);
+    html += `
+      <div class="gantt-lane">
+        <div class="gantt-lane-label">Pump ${s}</div>
+        <div class="gantt-track">
+    `;
+
+    let lastEnd = 0.0;
+    for (let r of sRows) {
+      // Idle interval
+      if (r.serviceStartTime > lastEnd + 0.01) {
+        const idleStart = lastEnd;
+        const idleEnd = r.serviceStartTime;
+        const leftPct = (idleStart / totalSimTime) * 100;
+        const widthPct = Math.max(0.5, ((idleEnd - idleStart) / totalSimTime) * 100);
+        html += `<div class="gantt-idle-bar" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="Pump ${s} Idle: ${(idleEnd - idleStart).toFixed(1)}s [${idleStart.toFixed(1)}s - ${idleEnd.toFixed(1)}s]">idle</div>`;
+      }
+
+      // Customer service bar
+      const leftPct = (r.serviceStartTime / totalSimTime) * 100;
+      const widthPct = Math.max(1.2, ((r.serviceEndTime - r.serviceStartTime) / totalSimTime) * 100);
+      const prioClass = isPriority ? `bar-prio-${r.priority}` : (s % 2 === 1 ? 'bar-p1' : 'bar-p2');
+
+      html += `
+        <div class="gantt-bar ${prioClass}" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="C${r.customerId} (${r.priorityName}): Start ${r.serviceStartTime.toFixed(1)}s, End ${r.serviceEndTime.toFixed(1)}s, Wait ${r.waitInQueue.toFixed(1)}s">
+          <span class="bar-label">C${r.customerId} (${(r.serviceEndTime - r.serviceStartTime).toFixed(1)}s)</span>
+        </div>
+      `;
+      lastEnd = r.serviceEndTime;
+    }
+
+    html += `
+        </div>
+      </div>
+    `;
+  }
+  html += '</div>';
+
+  // Dynamic Time Scale
+  const ticks = [0, 0.25, 0.5, 0.75, 1.0].map((f) => (totalSimTime * f).toFixed(1) + 's');
+  html += `
+    <div class="gantt-scale">
+      <div class="gantt-lane-label" style="opacity: 0;">Time</div>
+      <div class="gantt-ticks">
+        ${ticks.map((t) => `<span>${t}</span>`).join('')}
+      </div>
+    </div>
+  `;
+
+  container.innerHTML = html;
+}
+
+// 2. Waiting Time Graph (X: Arrival Clock, Y: Waiting Time)
+function renderWaitingTimeGraph(rows, timeUnit) {
+  const points = rows.map((r) => ({
+    x: r.arrivalTime,
+    y: r.waitInQueue,
+    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(1)}, Wait ${r.waitInQueue.toFixed(1)}`
+  }));
+  renderSvgGraph('waitGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Wait in Queue (' + timeUnit + ')', '#fbbf24', false);
+}
+
+// 3. Inter-arrival Graph (X: Arrival Clock, Y: Inter-arrival Duration)
+function renderInterArrivalGraph(rows, timeUnit) {
+  const points = rows.map((r) => ({
+    x: r.arrivalTime,
+    y: r.interArrivalTime,
+    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(1)}, IA ${r.interArrivalTime.toFixed(1)}`
+  }));
+  renderSvgGraph('iaGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Inter-Arrival Time (' + timeUnit + ')', '#38bdf8', false);
+}
+
+// 4. Turnaround Time Graph (X: Arrival Clock, Y: Turnaround Time)
+function renderTurnaroundGraph(rows, timeUnit) {
+  const points = rows.map((r) => ({
+    x: r.arrivalTime,
+    y: r.timeInSystem,
+    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(1)}, Turnaround ${r.timeInSystem.toFixed(1)}`
+  }));
+  renderSvgGraph('turnaroundGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Turnaround Time (' + timeUnit + ')', '#a78bfa', false);
+}
+
+// 5. Queue Length Step Graph (X: Sim Clock, Y: Waiting Customers Q(t) excluding in-service)
+function renderQueueStepGraph(steps, totalSimTime, avgLq, timeUnit) {
+  const points = steps.map((s) => ({
+    x: s.time,
+    y: s.queueLength,
+    label: `Clock: ${s.time.toFixed(1)}s, Queue: ${s.queueLength} veh`
+  }));
+  renderSvgGraph('queueStepGraphContainer', points, 'Simulation Clock (' + timeUnit + ')', 'Waiting Customers Q(t)', '#ef4444', true, avgLq);
+}
+
+// General High-DPI SVG Chart Renderer
+function renderSvgGraph(containerId, points, xLabel, yLabel, strokeColor, isStep, benchmarkValue) {
+  const container = $(containerId);
+  if (!container) return;
+
+  const width = 540;
+  const height = 210;
+  const padLeft = 52;
+  const padRight = 24;
+  const padTop = 24;
+  const padBottom = 42;
+
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const maxX = Math.max(1, Math.max(...points.map((p) => p.x)));
+  const maxY = Math.max(1, Math.max(...points.map((p) => p.y)));
+
+  const scaleX = (x) => padLeft + (x / maxX) * plotW;
+  const scaleY = (y) => padTop + plotH - (y / maxY) * plotH;
+
+  // Gridlines and Y ticks
+  let yTicks = [0, maxY * 0.5, maxY];
+  let xTicks = [0, maxX * 0.5, maxX];
+
+  let svg = `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`;
+
+  // Background Grid Lines
+  for (let yt of yTicks) {
+    const yPos = scaleY(yt);
+    svg += `<line x1="${padLeft}" y1="${yPos}" x2="${width - padRight}" y2="${yPos}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3,3" />`;
+    svg += `<text x="${padLeft - 8}" y="${yPos + 4}" fill="#8493af" font-size="10" text-anchor="end">${yt.toFixed(1)}</text>`;
+  }
+
+  for (let xt of xTicks) {
+    const xPos = scaleX(xt);
+    svg += `<line x1="${xPos}" y1="${padTop}" x2="${xPos}" y2="${padTop + plotH}" stroke="rgba(255,255,255,0.06)" />`;
+    svg += `<text x="${xPos}" y="${height - padBottom + 16}" fill="#8493af" font-size="10" text-anchor="middle">${xt.toFixed(1)}</text>`;
+  }
+
+  // Axes lines
+  svg += `<line x1="${padLeft}" y1="${padTop + plotH}" x2="${width - padRight}" y2="${padTop + plotH}" stroke="rgba(255,255,255,0.3)" stroke-width="1.5" />`;
+  svg += `<line x1="${padLeft}" y1="${padTop}" x2="${padLeft}" y2="${padTop + plotH}" stroke="rgba(255,255,255,0.3)" stroke-width="1.5" />`;
+
+  // Axis Labels
+  svg += `<text x="${padLeft + plotW / 2}" y="${height - 8}" fill="#cbd5e1" font-size="11" font-weight="600" text-anchor="middle">${escapeHtml(xLabel)}</text>`;
+  svg += `<text transform="rotate(-90)" x="${-(padTop + plotH / 2)}" y="16" fill="#cbd5e1" font-size="11" font-weight="600" text-anchor="middle">${escapeHtml(yLabel)}</text>`;
+
+  // Draw Path & Area
+  let pathD = '';
+  let areaD = '';
+
+  if (isStep && points.length > 0) {
+    // Step Chart Geometry: L(x_i, y_{i-1}) -> L(x_i, y_i)
+    pathD = `M ${scaleX(points[0].x)} ${scaleY(points[0].y)}`;
+    areaD = `M ${scaleX(points[0].x)} ${padTop + plotH} L ${scaleX(points[0].x)} ${scaleY(points[0].y)}`;
+
+    for (let i = 1; i < points.length; i++) {
+      const prevX = scaleX(points[i - 1].x);
+      const currX = scaleX(points[i].x);
+      const prevY = scaleY(points[i - 1].y);
+      const currY = scaleY(points[i].y);
+
+      pathD += ` H ${currX} V ${currY}`;
+      areaD += ` H ${currX} V ${currY}`;
+    }
+    const lastX = scaleX(points[points.length - 1].x);
+    areaD += ` L ${lastX} ${padTop + plotH} Z`;
+  } else if (points.length > 0) {
+    // Smooth connected line
+    pathD = `M ${scaleX(points[0].x)} ${scaleY(points[0].y)}`;
+    areaD = `M ${scaleX(points[0].x)} ${padTop + plotH} L ${scaleX(points[0].x)} ${scaleY(points[0].y)}`;
+    for (let i = 1; i < points.length; i++) {
+      const px = scaleX(points[i].x);
+      const py = scaleY(points[i].y);
+      pathD += ` L ${px} ${py}`;
+      areaD += ` L ${px} ${py}`;
+    }
+    const lastX = scaleX(points[points.length - 1].x);
+    areaD += ` L ${lastX} ${padTop + plotH} Z`;
+  }
+
+  // Area Shading
+  if (areaD) {
+    svg += `<path d="${areaD}" fill="${strokeColor}" fill-opacity="0.12" />`;
+  }
+
+  // Stroke Line
+  if (pathD) {
+    svg += `<path d="${pathD}" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linejoin="round" />`;
+  }
+
+  // Data Dots
+  for (let pt of points) {
+    const cx = scaleX(pt.x);
+    const cy = scaleY(pt.y);
+    svg += `
+      <circle cx="${cx}" cy="${cy}" r="3.5" fill="${strokeColor}" stroke="#0b1120" stroke-width="1.5">
+        <title>${escapeHtml(pt.label)}</title>
+      </circle>
+    `;
+  }
+
+  // Benchmark line for Time-Weighted Average Queue Length (Lq)
+  if (benchmarkValue !== undefined && benchmarkValue !== null) {
+    const bY = scaleY(benchmarkValue);
+    svg += `
+      <line x1="${padLeft}" y1="${bY}" x2="${width - padRight}" y2="${bY}" stroke="#ffd500" stroke-width="1.8" stroke-dasharray="5,4" />
+      <text x="${width - padRight - 6}" y="${bY - 6}" fill="#ffd500" font-size="10" font-weight="700" text-anchor="end">Avg Lq = ${benchmarkValue.toFixed(3)}</text>
+    `;
+  }
+
+  svg += '</svg>';
+  container.innerHTML = svg;
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
 }
