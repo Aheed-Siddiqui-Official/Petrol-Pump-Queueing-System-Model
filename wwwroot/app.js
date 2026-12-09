@@ -341,16 +341,36 @@ function setupDiscreteSimulator() {
   // Distribution changes
   $('simArrDist')?.addEventListener('change', updateDistExtraFields);
   $('simSvcDist')?.addEventListener('change', updateDistExtraFields);
+  $('simStoppingRule')?.addEventListener('change', updateStoppingRuleInputs);
 
   // Buttons
   $('runSimBtn')?.addEventListener('click', handleRunSimulation);
+  $('loadLawPresetBtn')?.addEventListener('click', loadLawPresetSimulator);
   $('testPriorityBtn')?.addEventListener('click', handleRunPriorityTest);
   $('loadPresetSimBtn')?.addEventListener('click', loadPresetSimulator);
   $('clearSimBtn')?.addEventListener('click', clearSimulator);
   $('copyTraceBtn')?.addEventListener('click', copyTraceTable);
 
   syncSimDistributions();
+  updateStoppingRuleInputs();
   updateSimLabels();
+}
+
+function updateStoppingRuleInputs() {
+  const rule = $('simStoppingRule')?.value || 'CustomersCompleted';
+  const countItem = $('simCustomerCountItem');
+  const timeItem = $('simTimeEndItem');
+  const label = $('simCountLabel');
+  if (rule === 'FixedTime') {
+    if (countItem) countItem.hidden = true;
+    if (timeItem) timeItem.hidden = false;
+  } else {
+    if (countItem) countItem.hidden = false;
+    if (timeItem) timeItem.hidden = true;
+    if (label) {
+      label.textContent = rule === 'DelaysCompleted' ? 'Target Delays (n):' : 'Vehicles (N):';
+    }
+  }
 }
 
 function syncSimDistributions() {
@@ -425,7 +445,15 @@ function updateSimLabels() {
 
 async function handleRunSimulation() {
   const servers = Math.max(1, parseInt($('simServers')?.value || '1', 10));
-  const customerCount = Math.max(1, parseInt($('simCustomerCount')?.value || '10', 10));
+  const stoppingRule = $('simStoppingRule')?.value || 'CustomersCompleted';
+  const customerCount = Math.max(1, parseInt($('simCustomerCount')?.value || '15', 10));
+  const timeEndRaw = parseFloat($('simTimeEnd')?.value);
+  const timeEnd = stoppingRule === 'FixedTime' ? timeEndRaw : null;
+  const firstArrivalMode = $('simFirstArrival')?.value || 'AfterFirstInterArrival';
+  const serverSelectionRule = $('simServerRule')?.value || 'LowestId';
+  const replications = Math.max(1, parseInt($('simReplications')?.value || '1', 10));
+  const delayRaw = $('simDelayThreshold')?.value;
+  const delayThreshold = delayRaw && delayRaw.trim() !== '' && !isNaN(parseFloat(delayRaw)) ? parseFloat(delayRaw) : null;
   const seedVal = $('simSeed')?.value;
   const seed = seedVal && seedVal.trim() !== '' ? parseInt(seedVal, 10) : null;
 
@@ -436,11 +464,26 @@ async function handleRunSimulation() {
     alert('Please enter valid positive values for arrival and service.');
     return;
   }
+  if (stoppingRule === 'FixedTime' && (!timeEnd || timeEnd <= 0)) {
+    alert('Please enter a positive fixed run length (End Time T_end).');
+    return;
+  }
+
+  const arrA = parseFloat($('simArrParamA')?.value);
+  const arrB = parseFloat($('simArrParamB')?.value);
+  const svcA = parseFloat($('simSvcParamA')?.value);
+  const svcB = parseFloat($('simSvcParamB')?.value);
 
   const payload = {
     model: simState.model,
     servers,
     customerCount,
+    stoppingRule,
+    timeEnd,
+    firstArrivalMode,
+    serverSelectionRule,
+    replications,
+    delayThreshold,
     timeUnit: simState.timeUnit,
     priorityMode: simState.priorityMode,
     seed,
@@ -449,18 +492,18 @@ async function handleRunSimulation() {
       unit: simState.timeUnit,
       type: simState.arrType,
       value: arrVal,
-      sd: parseFloat($('simArrParamB')?.value) || 0,
-      paramA: parseFloat($('simArrParamA')?.value) || null,
-      paramB: parseFloat($('simArrParamB')?.value) || null
+      sd: !isNaN(arrB) ? arrB : 0,
+      paramA: !isNaN(arrA) ? arrA : null,
+      paramB: !isNaN(arrB) ? arrB : null
     },
     service: {
       distType: $('simSvcDist').value,
       unit: simState.timeUnit,
       type: simState.svcType,
       value: svcVal,
-      sd: parseFloat($('simSvcParamB')?.value) || 0,
-      paramA: parseFloat($('simSvcParamA')?.value) || null,
-      paramB: parseFloat($('simSvcParamB')?.value) || null
+      sd: !isNaN(svcB) ? svcB : 0,
+      paramA: !isNaN(svcA) ? svcA : null,
+      paramB: !isNaN(svcB) ? svcB : null
     }
   };
 
@@ -507,18 +550,20 @@ function renderSimulationResults(data) {
   panel.hidden = false;
 
   // Header
-  $('simModelBadge').textContent = `${data.model} (${data.servers} Server${data.servers > 1 ? 's' : ''})`;
+  const stopTag = data.stoppingRule === 'FixedTime' ? `T=${data.totalSimulationTime.toFixed(1)}`
+    : (data.stoppingRule === 'DelaysCompleted' ? `n=${data.numCustsDelayed} Delays` : `N=${data.customerCount} Served`);
+  $('simModelBadge').textContent = `${data.model} (${data.servers} Pump${data.servers > 1 ? 's' : ''} • ${stopTag})`;
   $('simPrioBadge').textContent = data.priorityMode;
   $('simPrioBadge').className = data.priorityMode.includes('Priority') ? 'sim-badge badge-prio prio-active' : 'sim-badge badge-prio';
   $('simTotalTime').textContent = data.totalSimulationTime.toFixed(2);
   $('simThroughput').textContent = data.throughput.toFixed(4);
-  $('simCustomerCountVal').textContent = data.customerCount;
+  $('simCustomerCountVal').textContent = `${data.numCustsDelayed} (${data.customersArrived} arr)`;
 
   // Utilization
   const utilPct = (data.simulatedUtilization * 100).toFixed(1);
   $('simUtilVal').textContent = utilPct + '%';
   $('simUtilFill').style.width = Math.min(100, Math.max(0, data.simulatedUtilization * 100)) + '%';
-  $('simUtilFormula').textContent = `ρ = ΣService / (${data.servers} × T) • ${data.customerCount} customers`;
+  $('simUtilFormula').textContent = `û = ∫B(t)dt / (${data.servers} × T) • ${data.stoppingRule} • t₁: ${data.firstArrivalMode === 'AtZero' ? '0' : 'A₁'}`;
 
   // Server breakdown pills
   const srvHtml = data.serverStats.map((s) => `
@@ -534,9 +579,17 @@ function renderSimulationResults(data) {
   $('simWqVal').textContent = data.avgWaitQueue.toFixed(4);
   $('simMaxWaitVal').textContent = data.maxWaitTime.toFixed(2);
   $('simMaxQueueVal').textContent = data.maxQueueLength;
+  const exLabel = $('simExcessDelayLabel');
+  if (exLabel) exLabel.innerHTML = `Delayed &gt; ${data.delayThreshold.toFixed(2)} ${data.timeUnit.slice(0, -1)}`;
+  if ($('simExcessDelayVal')) $('simExcessDelayVal').textContent = `${(data.excessDelayProportion * 100).toFixed(1)}%`;
 
   $('simLVal').textContent = data.avgNumberSystem.toFixed(4);
   $('simWVal').textContent = data.avgTimeSystem.toFixed(4);
+  if ($('simIndirectWVal')) {
+    $('simIndirectWVal').textContent = (data.indirectAvgTimeSystem !== null && data.indirectAvgTimeSystem !== undefined)
+      ? data.indirectAvgTimeSystem.toFixed(4) : '—';
+  }
+  if ($('simMaxTimeSysVal')) $('simMaxTimeSysVal').textContent = data.maxTimeSystem.toFixed(2);
   $('simTotalSimVal').textContent = data.totalSimulationTime.toFixed(2);
   $('simWaitedVal').textContent = `${data.customersWaitedCount} / ${data.customerCount}`;
   $('simWaitedPct').textContent = `(${data.customersWaitedPercent.toFixed(1)}%)`;
@@ -546,6 +599,9 @@ function renderSimulationResults(data) {
   const totalIdle = data.serverStats.reduce((acc, s) => acc + s.idleTime, 0);
   $('simIdleTotalVal').textContent = totalIdle.toFixed(2);
   $('simThroughputCard').textContent = data.throughput.toFixed(4);
+
+  // Multi-Replication Summary
+  renderReplicationSection(data);
 
   // Priority List
   const prioList = $('simPriorityList');
@@ -566,13 +622,41 @@ function renderSimulationResults(data) {
   renderTraceTable(data.rows, data.timeUnit);
 
   // 5 Compulsory Visualizations
-  renderGanttChart(data.rows, data.servers, data.totalSimulationTime, data.priorityMode.includes('Priority'));
+  renderGanttChart(data.rows, data.servers, data.totalSimulationTime, data.priorityMode.includes('Priority'), data.timeUnit);
   renderWaitingTimeGraph(data.rows, data.timeUnit);
   renderInterArrivalGraph(data.rows, data.timeUnit);
   renderTurnaroundGraph(data.rows, data.timeUnit);
   renderQueueStepGraph(data.queueStepHistory, data.totalSimulationTime, data.avgQueueLength, data.timeUnit);
 
   panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderReplicationSection(data) {
+  const sec = $('simRepSection');
+  const body = $('repTableBody');
+  const summary = $('simRepSummaryText');
+  if (!sec || !body) return;
+
+  if (!data.replicationResults || data.replicationResults.length <= 1 || !data.replicationStats) {
+    sec.hidden = true;
+    return;
+  }
+
+  const rs = data.replicationStats;
+  sec.hidden = false;
+  summary.textContent = `${rs.count} replications | Mean d̂ = ${rs.meanDelayQueue.toFixed(4)} ± ${rs.ciHalfDelayQueue.toFixed(4)} (95% CI, SD = ${rs.sdDelayQueue.toFixed(4)}) | Mean q̂ = ${rs.meanQueueLength.toFixed(4)} | Mean û = ${(rs.meanUtilization * 100).toFixed(1)}%`;
+
+  body.innerHTML = data.replicationResults.map((r) => `
+    <tr>
+      <td><strong>Rep ${r.replication}</strong></td>
+      <td>${r.customersDelayed}</td>
+      <td>${r.totalTime.toFixed(2)}</td>
+      <td><strong>${r.avgDelayQueue.toFixed(4)}</strong></td>
+      <td>${r.avgQueueLength.toFixed(4)}</td>
+      <td>${r.avgTimeSystem.toFixed(4)}</td>
+      <td>${(r.utilization * 100).toFixed(1)}%</td>
+    </tr>
+  `).join('');
 }
 
 function renderTheoryComparison(data) {
@@ -588,22 +672,31 @@ function renderTheoryComparison(data) {
   const theoRho = data.theoreticalRho;
   const simUtil = data.simulatedUtilization;
 
+  const prioNote = data.priorityMode.includes('Priority')
+    ? `<p style="margin:6px 0 0;font-size:0.78rem;opacity:0.85;">Note: Theoretical values represent FCFS/FIFO steady state; non-preemptive priority reduces High-priority delays while shifting waiting time to Lower-priority vehicles.</p>`
+    : '';
+
   if (!data.isTheoreticalStable || theoRho >= 1.0) {
     box.className = 'sim-theory-alert alert-unstable';
     box.innerHTML = `
       <div class="theory-title">⚠️ Theoretical Overload Alert (ρ = ${theoRho.toFixed(4)} ≥ 1.0)</div>
-      <p>In steady-state theory, arrival rate exceeds total server capacity. The theoretical queue grows indefinitely (Lq → ∞). In this finite-horizon simulation of ${data.customerCount} vehicles, simulated utilization was ${(simUtil * 100).toFixed(1)}% and max queue reached ${data.maxQueueLength} vehicles.</p>
+      <p>In steady-state theory, arrival rate exceeds total server capacity. The theoretical queue grows indefinitely (Lq → ∞). In this finite-horizon run (T = ${data.totalSimulationTime.toFixed(2)}), simulated utilization was ${(simUtil * 100).toFixed(1)}% and max queue reached ${data.maxQueueLength} vehicles.</p>
     `;
   } else {
     box.className = 'sim-theory-alert alert-stable';
+    const dMean = data.replicationStats ? data.replicationStats.meanDelayQueue : data.avgWaitQueue;
+    const qMean = data.replicationStats ? data.replicationStats.meanQueueLength : data.avgQueueLength;
+    const wMean = data.replicationStats ? data.replicationStats.meanTimeSystem : data.avgTimeSystem;
+    const repLabel = data.replications > 1 ? ` (${data.replications}-Rep Mean for Lq/Wq/W)` : ' (Rep 1)';
     box.innerHTML = `
-      <div class="theory-title">⚖️ Theory vs Simulation Benchmark (Stable System: ρ_theo = ${theoRho.toFixed(4)})</div>
+      <div class="theory-title">⚖️ Theory (Steady-State) vs Simulation${repLabel} (ρ_theo = ${theoRho.toFixed(4)})</div>
       <div class="theory-grid">
-        <span>Theoretical Lq: <strong>${data.theoreticalLq ? data.theoreticalLq.toFixed(3) : '—'}</strong> vs Simulated: <strong>${data.avgQueueLength.toFixed(3)}</strong></span>
-        <span>Theoretical Wq: <strong>${data.theoreticalWq ? data.theoreticalWq.toFixed(2) : '—'}</strong> vs Simulated: <strong>${data.avgWaitQueue.toFixed(2)}</strong></span>
-        <span>Theoretical L: <strong>${data.theoreticalL ? data.theoreticalL.toFixed(3) : '—'}</strong> vs Simulated: <strong>${data.avgNumberSystem.toFixed(3)}</strong></span>
-        <span>Theoretical W: <strong>${data.theoreticalW ? data.theoreticalW.toFixed(2) : '—'}</strong> vs Simulated: <strong>${data.avgTimeSystem.toFixed(2)}</strong></span>
+        <span>Theoretical Lq: <strong>${data.theoreticalLq ? data.theoreticalLq.toFixed(3) : '—'}</strong> vs Simulated q̂: <strong>${qMean.toFixed(3)}</strong></span>
+        <span>Theoretical Wq: <strong>${data.theoreticalWq ? data.theoreticalWq.toFixed(3) : '—'}</strong> vs Simulated d̂: <strong>${dMean.toFixed(3)}</strong></span>
+        <span>Theoretical L: <strong>${data.theoreticalL ? data.theoreticalL.toFixed(3) : '—'}</strong> vs Simulated ℓ̂ (Rep 1): <strong>${data.avgNumberSystem.toFixed(3)}</strong></span>
+        <span>Theoretical W: <strong>${data.theoreticalW ? data.theoreticalW.toFixed(3) : '—'}</strong> vs Simulated ŵ: <strong>${wMean.toFixed(3)}</strong></span>
       </div>
+      ${prioNote}
     `;
   }
 }
@@ -612,10 +705,13 @@ function renderTraceTable(rows, timeUnit) {
   const tbody = $('traceTableBody');
   if (!tbody) return;
 
-  const html = rows.map((r) => {
+  const displayRows = rows.length > 150 ? rows.slice(0, 150) : rows;
+  const html = displayRows.map((r) => {
     const pBadge = `<span class="prio-badge prio-${r.priority}">${r.priorityName}</span>`;
     const rArr = r.randomArrival !== null && r.randomArrival !== undefined ? r.randomArrival.toFixed(4) : '—';
     const rSvc = r.randomService !== null && r.randomService !== undefined ? r.randomService.toFixed(4) : '—';
+    const srvCell = r.assignedServer > 0 ? `<span class="server-tag">Pump ${r.assignedServer}</span>` : `<span class="server-tag">—</span>`;
+    const statusCls = r.status === 'Completed' ? 'status-done' : (r.status === 'In Service' ? 'status-active' : 'status-wait');
 
     return `
       <tr>
@@ -624,20 +720,22 @@ function renderTraceTable(rows, timeUnit) {
         <td>${r.interArrivalTime.toFixed(2)}</td>
         <td><strong>${r.arrivalTime.toFixed(2)}</strong></td>
         <td>${rSvc}</td>
-        <td>${r.serviceTime.toFixed(2)}</td>
+        <td>${r.serviceTime > 0 ? r.serviceTime.toFixed(2) : '—'}</td>
         <td>${pBadge}</td>
-        <td><span class="server-tag">Pump ${r.assignedServer}</span></td>
-        <td>${r.serviceStartTime.toFixed(2)}</td>
-        <td><strong>${r.serviceEndTime.toFixed(2)}</strong></td>
+        <td>${srvCell}</td>
+        <td>${r.status === 'In Queue' ? '—' : r.serviceStartTime.toFixed(2)}</td>
+        <td><strong>${r.status === 'In Queue' ? '—' : r.serviceEndTime.toFixed(2)}</strong></td>
         <td>${r.timeInSystem.toFixed(2)}</td>
         <td><strong style="color: ${r.waitInQueue > 0 ? '#fbbf24' : '#10b981'}">${r.waitInQueue.toFixed(2)}</strong></td>
         <td>${r.serverIdleTime.toFixed(2)}</td>
+        <td><span class="trace-status ${statusCls}">${escapeHtml(r.status)}</span></td>
       </tr>
     `;
   }).join('');
 
   tbody.innerHTML = html;
-  $('traceSubTitle').textContent = `(${rows.length} vehicles, times in ${timeUnit})`;
+  const truncNote = rows.length > 150 ? ` — showing first 150 of ${rows.length} rows` : '';
+  $('traceSubTitle').textContent = `(${rows.length} vehicles, times in ${timeUnit}${truncNote})`;
 }
 
 function copyTraceTable() {
@@ -670,7 +768,14 @@ async function loadPresetSimulator() {
     });
 
     $('simServers').value = '1';
+    if ($('simStoppingRule')) $('simStoppingRule').value = 'CustomersCompleted';
     $('simCustomerCount').value = '15';
+    if ($('simFirstArrival')) $('simFirstArrival').value = 'AfterFirstInterArrival';
+    if ($('simServerRule')) $('simServerRule').value = 'LowestId';
+    if ($('simReplications')) $('simReplications').value = '1';
+    if ($('simDelayThreshold')) $('simDelayThreshold').value = '60';
+    updateStoppingRuleInputs();
+
     simState.timeUnit = 'seconds';
     $('simTimeUnitGroup').querySelectorAll('.btn-toggle').forEach((b) => {
       b.classList.toggle('active', b.dataset.unit === 'seconds');
@@ -692,6 +797,41 @@ async function loadPresetSimulator() {
   }
 }
 
+async function loadLawPresetSimulator() {
+  try {
+    simState.model = 'MM1';
+    document.querySelectorAll('.model-toggle-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.simModel === 'MM1');
+    });
+
+    $('simServers').value = '1';
+    if ($('simStoppingRule')) $('simStoppingRule').value = 'DelaysCompleted';
+    $('simCustomerCount').value = '1000';
+    if ($('simFirstArrival')) $('simFirstArrival').value = 'AfterFirstInterArrival';
+    if ($('simServerRule')) $('simServerRule').value = 'LowestId';
+    if ($('simReplications')) $('simReplications').value = '10';
+    if ($('simDelayThreshold')) $('simDelayThreshold').value = '1';
+    if ($('simSeed')) $('simSeed').value = '42';
+    updateStoppingRuleInputs();
+
+    simState.timeUnit = 'minutes';
+    $('simTimeUnitGroup').querySelectorAll('.btn-toggle').forEach((b) => {
+      b.classList.toggle('active', b.dataset.unit === 'minutes');
+    });
+
+    $('simArrDist').value = 'Exponential';
+    $('simArrValue').value = '1';
+    $('simSvcDist').value = 'Exponential';
+    $('simSvcValue').value = '0.5';
+
+    updateDistExtraFields();
+    updateSimLabels();
+    await handleRunSimulation();
+  } catch (err) {
+    alert('Failed to load Law textbook preset: ' + err.message);
+  }
+}
+
 function clearSimulator() {
   $('simArrValue').value = '';
   $('simSvcValue').value = '';
@@ -704,15 +844,22 @@ function clearSimulator() {
 // ----------------------------------------------------------------------------
 
 // 1. Dynamic Gantt Chart (Lanes 1..c, priority color-coding, idle intervals)
-function renderGanttChart(rows, servers, totalSimTime, isPriority) {
+function renderGanttChart(rows, servers, totalSimTime, isPriority, timeUnit) {
   const container = $('ganttChart');
   if (!container) return;
 
   if (totalSimTime <= 0) totalSimTime = 1;
+  const uAbbr = (timeUnit || 'seconds').slice(0, 1);
+  const serviceRows = rows.filter((r) => r.assignedServer > 0);
+  const capped = serviceRows.length > 150;
+  const visibleRows = capped ? serviceRows.slice(0, 150) : serviceRows;
+  const maxShownTime = capped && visibleRows.length > 0
+    ? Math.max(...visibleRows.map((r) => Math.min(totalSimTime, r.serviceEndTime)), 1)
+    : totalSimTime;
 
   let html = '<div class="gantt-lanes">';
   for (let s = 1; s <= servers; s++) {
-    const sRows = rows.filter((r) => r.assignedServer === s).sort((a, b) => a.serviceStartTime - b.serviceStartTime);
+    const sRows = visibleRows.filter((r) => r.assignedServer === s).sort((a, b) => a.serviceStartTime - b.serviceStartTime);
     html += `
       <div class="gantt-lane">
         <div class="gantt-lane-label">Pump ${s}</div>
@@ -721,26 +868,27 @@ function renderGanttChart(rows, servers, totalSimTime, isPriority) {
 
     let lastEnd = 0.0;
     for (let r of sRows) {
-      // Idle interval
+      const effectiveEnd = Math.min(maxShownTime, r.serviceEndTime);
+      if (effectiveEnd <= r.serviceStartTime) continue;
+
       if (r.serviceStartTime > lastEnd + 0.01) {
         const idleStart = lastEnd;
         const idleEnd = r.serviceStartTime;
-        const leftPct = (idleStart / totalSimTime) * 100;
-        const widthPct = Math.max(0.5, ((idleEnd - idleStart) / totalSimTime) * 100);
-        html += `<div class="gantt-idle-bar" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="Pump ${s} Idle: ${(idleEnd - idleStart).toFixed(1)}s [${idleStart.toFixed(1)}s - ${idleEnd.toFixed(1)}s]">idle</div>`;
+        const leftPct = (idleStart / maxShownTime) * 100;
+        const widthPct = Math.max(0.5, ((idleEnd - idleStart) / maxShownTime) * 100);
+        html += `<div class="gantt-idle-bar" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="Pump ${s} Idle: ${(idleEnd - idleStart).toFixed(1)}${uAbbr} [${idleStart.toFixed(1)} - ${idleEnd.toFixed(1)}]">idle</div>`;
       }
 
-      // Customer service bar
-      const leftPct = (r.serviceStartTime / totalSimTime) * 100;
-      const widthPct = Math.max(1.2, ((r.serviceEndTime - r.serviceStartTime) / totalSimTime) * 100);
+      const leftPct = (r.serviceStartTime / maxShownTime) * 100;
+      const widthPct = Math.max(1.2, ((effectiveEnd - r.serviceStartTime) / maxShownTime) * 100);
       const prioClass = isPriority ? `bar-prio-${r.priority}` : (s % 2 === 1 ? 'bar-p1' : 'bar-p2');
 
       html += `
-        <div class="gantt-bar ${prioClass}" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="C${r.customerId} (${r.priorityName}): Start ${r.serviceStartTime.toFixed(1)}s, End ${r.serviceEndTime.toFixed(1)}s, Wait ${r.waitInQueue.toFixed(1)}s">
-          <span class="bar-label">C${r.customerId} (${(r.serviceEndTime - r.serviceStartTime).toFixed(1)}s)</span>
+        <div class="gantt-bar ${prioClass}" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="C${r.customerId} (${r.priorityName}, ${r.status}): Start ${r.serviceStartTime.toFixed(2)}, End ${effectiveEnd.toFixed(2)}, Wait ${r.waitInQueue.toFixed(2)}">
+          <span class="bar-label">C${r.customerId} (${(effectiveEnd - r.serviceStartTime).toFixed(1)}${uAbbr})</span>
         </div>
       `;
-      lastEnd = r.serviceEndTime;
+      lastEnd = effectiveEnd;
     }
 
     html += `
@@ -751,7 +899,7 @@ function renderGanttChart(rows, servers, totalSimTime, isPriority) {
   html += '</div>';
 
   // Dynamic Time Scale
-  const ticks = [0, 0.25, 0.5, 0.75, 1.0].map((f) => (totalSimTime * f).toFixed(1) + 's');
+  const ticks = [0, 0.25, 0.5, 0.75, 1.0].map((f) => (maxShownTime * f).toFixed(1) + uAbbr);
   html += `
     <div class="gantt-scale">
       <div class="gantt-lane-label" style="opacity: 0;">Time</div>
@@ -760,6 +908,9 @@ function renderGanttChart(rows, servers, totalSimTime, isPriority) {
       </div>
     </div>
   `;
+  if (capped) {
+    html += `<p class="sim-hint" style="margin:6px 0 0;">Showing first 150 vehicles on Gantt timeline (up to ${maxShownTime.toFixed(1)}${uAbbr}); summary metrics cover full horizon T = ${totalSimTime.toFixed(2)}${uAbbr}.</p>`;
+  }
 
   container.innerHTML = html;
 }
@@ -769,9 +920,9 @@ function renderWaitingTimeGraph(rows, timeUnit) {
   const points = rows.map((r) => ({
     x: r.arrivalTime,
     y: r.waitInQueue,
-    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(1)}, Wait ${r.waitInQueue.toFixed(1)}`
+    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(2)}, Wait ${r.waitInQueue.toFixed(2)}`
   }));
-  renderSvgGraph('waitGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Wait in Queue (' + timeUnit + ')', '#fbbf24', false);
+  renderSvgGraph('waitGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Delay in Queue (' + timeUnit + ')', '#fbbf24', false);
 }
 
 // 3. Inter-arrival Graph (X: Arrival Clock, Y: Inter-arrival Duration)
@@ -779,7 +930,7 @@ function renderInterArrivalGraph(rows, timeUnit) {
   const points = rows.map((r) => ({
     x: r.arrivalTime,
     y: r.interArrivalTime,
-    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(1)}, IA ${r.interArrivalTime.toFixed(1)}`
+    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(2)}, IA ${r.interArrivalTime.toFixed(2)}`
   }));
   renderSvgGraph('iaGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Inter-Arrival Time (' + timeUnit + ')', '#38bdf8', false);
 }
@@ -789,17 +940,18 @@ function renderTurnaroundGraph(rows, timeUnit) {
   const points = rows.map((r) => ({
     x: r.arrivalTime,
     y: r.timeInSystem,
-    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(1)}, Turnaround ${r.timeInSystem.toFixed(1)}`
+    label: `C${r.customerId}: Arr ${r.arrivalTime.toFixed(2)}, System Time ${r.timeInSystem.toFixed(2)}`
   }));
-  renderSvgGraph('turnaroundGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Turnaround Time (' + timeUnit + ')', '#a78bfa', false);
+  renderSvgGraph('turnaroundGraphContainer', points, 'Arrival Clock (' + timeUnit + ')', 'Time in System (' + timeUnit + ')', '#a78bfa', false);
 }
 
 // 5. Queue Length Step Graph (X: Sim Clock, Y: Waiting Customers Q(t) excluding in-service)
 function renderQueueStepGraph(steps, totalSimTime, avgLq, timeUnit) {
+  const uAbbr = (timeUnit || 'seconds').slice(0, 1);
   const points = steps.map((s) => ({
     x: s.time,
     y: s.queueLength,
-    label: `Clock: ${s.time.toFixed(1)}s, Queue: ${s.queueLength} veh`
+    label: `Clock: ${s.time.toFixed(2)}${uAbbr}, Queue: ${s.queueLength} veh`
   }));
   renderSvgGraph('queueStepGraphContainer', points, 'Simulation Clock (' + timeUnit + ')', 'Waiting Customers Q(t)', '#ef4444', true, avgLq);
 }
@@ -896,15 +1048,17 @@ function renderSvgGraph(containerId, points, xLabel, yLabel, strokeColor, isStep
     svg += `<path d="${pathD}" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linejoin="round" />`;
   }
 
-  // Data Dots
-  for (let pt of points) {
-    const cx = scaleX(pt.x);
-    const cy = scaleY(pt.y);
-    svg += `
-      <circle cx="${cx}" cy="${cy}" r="3.5" fill="${strokeColor}" stroke="#0b1120" stroke-width="1.5">
-        <title>${escapeHtml(pt.label)}</title>
-      </circle>
-    `;
+  // Data Dots (skip individual markers if > 150 points for responsive rendering)
+  if (points.length <= 150) {
+    for (let pt of points) {
+      const cx = scaleX(pt.x);
+      const cy = scaleY(pt.y);
+      svg += `
+        <circle cx="${cx}" cy="${cy}" r="3.5" fill="${strokeColor}" stroke="#0b1120" stroke-width="1.5">
+          <title>${escapeHtml(pt.label)}</title>
+        </circle>
+      `;
+    }
   }
 
   // Benchmark line for Time-Weighted Average Queue Length (Lq)

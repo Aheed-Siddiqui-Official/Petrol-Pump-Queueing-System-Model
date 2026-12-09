@@ -34,13 +34,15 @@ REPOSITORY STRUCTURE:
   * _ViewStart.cshtml: View layout initializer.
   * Shared/_Layout.cshtml (19 lines): Master HTML wrapper.
 - Services/
-  * QueueEngine.cs (599 lines): Unified analytical and discrete-event simulation engine:
+  * QueueEngine.cs: Unified analytical and discrete-event simulation engine:
     1. Distribution variate generators (Exponential, Uniform, Gamma via Marsaglia-Tsang,
        Deterministic, and Empirical resampling).
     2. Analytical calculator supporting exact and approximated formulas for all 6 models.
-    3. Event-driven discrete-event simulation engine supporting c >= 1 servers,
-       FCFS and 3-level non-preemptive priority scheduling, time-weighted queue tracking,
-       and per-server utilization analytics.
+    3. Next-event DES engine following Averill Law Ch. 1 (Initialize, Timing,
+       UpdateTimeAvgStats, Arrive, Depart, Report) supporting c >= 1 servers,
+       FCFS & Non-preemptive Priority, 3 stopping rules (N Completed, n Delays,
+       Fixed Horizon T_end), t1 = A1 vs t1 = 0, Lowest/Random idle server rule,
+       and R independent replications with 95% confidence intervals.
 - wwwroot/
   * app.js (807 lines): Clean client-side UI controller and high-DPI SVG visualization
     renderer (Gantt chart and 4 graphs). Zero duplicated math.
@@ -102,15 +104,23 @@ B. General (G) Distributions:
       Resampling based on the 300 empirical vehicles dataset (mean = 40.15s, sd = 23.54s).
 
 --------------------------------------------------------------------------------
-4. UNIFIED DISCRETE-EVENT SIMULATION ENGINE
+4. UNIFIED DISCRETE-EVENT SIMULATION ENGINE (AVERILL M. LAW CHAPTER 1)
 --------------------------------------------------------------------------------
-The simulation engine executes customer-by-customer using discrete event stepping:
-- State Variables:
-  * Current simulation clock (t).
-  * Server completion times (serverFreeAt[1..c]).
-  * Waiting queue of arrived customers who have not yet commenced service.
-  * Server busy times, idle times, and served vehicle counters.
-  * Timeline of waiting queue lengths Q(t) (step points excluding customers in service).
+The simulation engine follows Averill Law's next-event time-advance DES structure:
+- 10 Law Components:
+  * System state: server status (0=IDLE, 1=BUSY per pump 1..c), waitingQueue Q(t),
+    num_in_sys L(t) = Q(t) + busyServers, and time_last_event.
+  * Simulation clock (t), event list (Arrival, Departures 1..c, EndSimulation),
+    and full-precision accumulators (areaNumInQ, areaNumInSys, areaServerStatus).
+  * UpdateTimeAvgStats integrates Q(t), L(t), and B(t) rectangles BEFORE state changes.
+- Configurable Law Chapter 1 Parameters:
+  * Stopping Rules: (1) All N Customers Depart, (2) n Delays Completed (Law Sec. 1.4.1),
+    (3) Fixed Horizon T_end via dummy End-Simulation event (Law Sec. 1.4.6).
+  * First Arrival Mode: t1 = A1 (empty-and-idle, Law Sec. 1.4) or t1 = 0 (Prob. 1.28).
+  * Multi-Server Rule: Lowest Pump ID (Prob. 1.19) or Random Idle Pump (Prob. 1.20).
+  * Replications R (1..50, Sec. 1.4.5 / Prob. 1.9): Mean, Sample SD, and 95% CI.
+  * Additional Metrics: Indirect estimator W_tilde = d_hat + E[S] (Eq. 1.7), Max W_i
+    (Prob. 1.7e), and Excess Delay Proportion P(D_i > tau) (Prob. 1.7f).
 
 - Scheduling Disciplines:
   1. FCFS (Without Priority):
@@ -305,5 +315,8 @@ A5: Run the deterministic 3-customer test: C1(Arr 0, Svc 10, Normal), C2(Arr 1, 
 To run the automated verification suite directly from PowerShell or Command Prompt:
   dotnet run --no-build -- --test
 
-All 16 test cases execute in ~1 second with 100% pass rate.
+All 18 test cases (including Priority C1->C3->C2, all 12 model/discipline
+combinations, Analytical M/M/1 & M/M/2, Overload rho>=1, Averill Law Example 1.2
+[T=8.6, d_hat=0.95, q_hat=1.1512, u_hat=0.8953], and Fixed-Horizon R=5 Replications)
+execute in ~1 second with 100% pass rate.
 ================================================================================

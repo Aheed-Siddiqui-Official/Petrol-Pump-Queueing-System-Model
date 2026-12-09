@@ -73,6 +73,12 @@ public class SimulationRequest
     public int CustomerCount { get; set; } = 10;
     public string TimeUnit { get; set; } = "seconds";
     public string PriorityMode { get; set; } = "None"; // "None" (FCFS) or "Priority"
+    public string StoppingRule { get; set; } = "CustomersCompleted"; // CustomersCompleted, DelaysCompleted (Law 1.4.1), FixedTime (Law 1.4.6)
+    public double? TimeEnd { get; set; } // Fixed simulation horizon T_end (when StoppingRule = FixedTime)
+    public string FirstArrivalMode { get; set; } = "AfterFirstInterArrival"; // AfterFirstInterArrival (t1=A1, Law 1.4) or AtZero (t1=0)
+    public string ServerSelectionRule { get; set; } = "LowestId"; // LowestId (Law Prob 1.19) or Random (Law Prob 1.20)
+    public int Replications { get; set; } = 1; // Independent replications R >= 1 (Law 1.4.5 / Prob 1.9)
+    public double? DelayThreshold { get; set; } // Optional threshold tau for P(D_i > tau) (Law Prob 1.7f)
     public int? Seed { get; set; }
     public DistributionInput? Arrival { get; set; }
     public DistributionInput? Service { get; set; }
@@ -122,6 +128,63 @@ public class SimulationTraceRow
 
     [JsonPropertyName("serverIdleTime")]
     public double ServerIdleTime { get; set; }
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "Completed"; // Completed, In Service, In Queue
+}
+
+public class ReplicationSummary
+{
+    [JsonPropertyName("replication")]
+    public int Replication { get; set; }
+
+    [JsonPropertyName("customersDelayed")]
+    public int CustomersDelayed { get; set; }
+
+    [JsonPropertyName("totalTime")]
+    public double TotalTime { get; set; }
+
+    [JsonPropertyName("avgDelayQueue")]
+    public double AvgDelayQueue { get; set; }
+
+    [JsonPropertyName("avgQueueLength")]
+    public double AvgQueueLength { get; set; }
+
+    [JsonPropertyName("avgTimeSystem")]
+    public double AvgTimeSystem { get; set; }
+
+    [JsonPropertyName("utilization")]
+    public double Utilization { get; set; }
+}
+
+public class ReplicationAggregate
+{
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+
+    [JsonPropertyName("meanDelayQueue")]
+    public double MeanDelayQueue { get; set; }
+
+    [JsonPropertyName("sdDelayQueue")]
+    public double SdDelayQueue { get; set; }
+
+    [JsonPropertyName("ciHalfDelayQueue")]
+    public double CiHalfDelayQueue { get; set; }
+
+    [JsonPropertyName("meanQueueLength")]
+    public double MeanQueueLength { get; set; }
+
+    [JsonPropertyName("sdQueueLength")]
+    public double SdQueueLength { get; set; }
+
+    [JsonPropertyName("meanTimeSystem")]
+    public double MeanTimeSystem { get; set; }
+
+    [JsonPropertyName("meanUtilization")]
+    public double MeanUtilization { get; set; }
+
+    [JsonPropertyName("sdUtilization")]
+    public double SdUtilization { get; set; }
 }
 
 public class QueueStepPoint
@@ -186,6 +249,18 @@ public class SimulationResponse
     [JsonPropertyName("priorityMode")]
     public string PriorityMode { get; set; } = "None";
 
+    [JsonPropertyName("stoppingRule")]
+    public string StoppingRule { get; set; } = "CustomersCompleted";
+
+    [JsonPropertyName("firstArrivalMode")]
+    public string FirstArrivalMode { get; set; } = "AfterFirstInterArrival";
+
+    [JsonPropertyName("serverSelectionRule")]
+    public string ServerSelectionRule { get; set; } = "LowestId";
+
+    [JsonPropertyName("replications")]
+    public int Replications { get; set; } = 1;
+
     [JsonPropertyName("totalSimulationTime")]
     public double TotalSimulationTime { get; set; }
 
@@ -196,16 +271,19 @@ public class SimulationResponse
     public List<ServerStat> ServerStats { get; set; } = new();
 
     [JsonPropertyName("avgWaitQueue")]
-    public double AvgWaitQueue { get; set; }
+    public double AvgWaitQueue { get; set; } // d_hat(n)
 
     [JsonPropertyName("avgTimeSystem")]
-    public double AvgTimeSystem { get; set; }
+    public double AvgTimeSystem { get; set; } // w_hat(n)
+
+    [JsonPropertyName("indirectAvgTimeSystem")]
+    public double? IndirectAvgTimeSystem { get; set; } // w_tilde = d_hat + E(S) (Law Eq. 1.7)
 
     [JsonPropertyName("avgQueueLength")]
-    public double AvgQueueLength { get; set; } // Time-weighted: sum(Wq)/T
+    public double AvgQueueLength { get; set; } // q_hat(n) = Area Q(t) / T
 
     [JsonPropertyName("avgNumberSystem")]
-    public double AvgNumberSystem { get; set; } // Time-weighted: sum(W)/T
+    public double AvgNumberSystem { get; set; } // l_hat(n) = Area L(t) / T
 
     [JsonPropertyName("avgInterArrivalTime")]
     public double AvgInterArrivalTime { get; set; }
@@ -215,6 +293,9 @@ public class SimulationResponse
 
     [JsonPropertyName("maxWaitTime")]
     public double MaxWaitTime { get; set; }
+
+    [JsonPropertyName("maxTimeSystem")]
+    public double MaxTimeSystem { get; set; } // Law Prob 1.7e
 
     [JsonPropertyName("maxQueueLength")]
     public int MaxQueueLength { get; set; }
@@ -228,8 +309,32 @@ public class SimulationResponse
     [JsonPropertyName("customersWaitedPercent")]
     public double CustomersWaitedPercent { get; set; }
 
+    [JsonPropertyName("numCustsDelayed")]
+    public int NumCustsDelayed { get; set; }
+
+    [JsonPropertyName("customersArrived")]
+    public int CustomersArrived { get; set; }
+
+    [JsonPropertyName("remainingInQueue")]
+    public int RemainingInQueue { get; set; }
+
+    [JsonPropertyName("remainingInService")]
+    public int RemainingInService { get; set; }
+
+    [JsonPropertyName("delayThreshold")]
+    public double DelayThreshold { get; set; }
+
+    [JsonPropertyName("excessDelayProportion")]
+    public double ExcessDelayProportion { get; set; } // P(D_i > threshold), Law Prob 1.7f
+
     [JsonPropertyName("priorityStats")]
     public List<PriorityStat> PriorityStats { get; set; } = new();
+
+    [JsonPropertyName("replicationResults")]
+    public List<ReplicationSummary> ReplicationResults { get; set; } = new();
+
+    [JsonPropertyName("replicationStats")]
+    public ReplicationAggregate? ReplicationStats { get; set; }
 
     [JsonPropertyName("queueStepHistory")]
     public List<QueueStepPoint> QueueStepHistory { get; set; } = new();

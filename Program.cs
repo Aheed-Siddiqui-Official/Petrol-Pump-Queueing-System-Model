@@ -203,7 +203,65 @@ static void RunSelfVerificationTests()
     Console.WriteLine($"  - Overloaded M/M/1 (rho = 2.0): IsStable={calcOverload.IsStable}, Handled Gracefully -> {(overloadOk ? "✓ PASS" : "✗ FAIL")}");
     if (overloadOk) passed++;
 
+    // TEST 5: AVERILL LAW CH. 1 SEC. 1.4.2 HAND SIMULATION (EXAMPLE 1.2 / FIG. 1.5)
+    total++;
+    Console.WriteLine("\n[TEST 5] Averill Law Ch. 1 Example 1.2 Exact Benchmark (n = 6 delays, A=[0.4,1.2,0.5,1.7,0.2,1.6,0.2,1.4]):");
+    var lawCusts = new List<ManualCustomerInput>
+    {
+        new() { Id = 1, ArrivalTime = 0.4, ServiceTime = 2.0 },
+        new() { Id = 2, ArrivalTime = 1.6, ServiceTime = 0.7 },
+        new() { Id = 3, ArrivalTime = 2.1, ServiceTime = 0.2 },
+        new() { Id = 4, ArrivalTime = 3.8, ServiceTime = 1.1 },
+        new() { Id = 5, ArrivalTime = 4.0, ServiceTime = 3.7 },
+        new() { Id = 6, ArrivalTime = 5.6, ServiceTime = 0.6 },
+        new() { Id = 7, ArrivalTime = 5.8, ServiceTime = 1.0 },
+        new() { Id = 8, ArrivalTime = 7.2, ServiceTime = 1.0 }
+    };
+    var lawRes = engine.Simulate(new SimulationRequest
+    {
+        Model = "GG1",
+        Servers = 1,
+        CustomerCount = 6,
+        TimeUnit = "minutes",
+        StoppingRule = "DelaysCompleted",
+        ManualCustomers = lawCusts
+    });
+    bool lawOk = Math.Abs(lawRes.TotalSimulationTime - 8.6) < 0.001
+        && lawRes.NumCustsDelayed == 6
+        && Math.Abs(lawRes.AvgWaitQueue - 0.95) < 0.001
+        && Math.Abs(lawRes.AvgQueueLength - (9.9 / 8.6)) < 0.002
+        && Math.Abs(lawRes.SimulatedUtilization - (7.7 / 8.6)) < 0.002;
+    Console.WriteLine($"  - T(6)={lawRes.TotalSimulationTime:F2} (Exp 8.60), d_hat={lawRes.AvgWaitQueue:F4} (0.9500), q_hat={lawRes.AvgQueueLength:F4} (1.1512), u_hat={lawRes.SimulatedUtilization:F4} (0.8953) -> {(lawOk ? "✓ PASS" : "✗ FAIL")}");
+    if (lawOk) passed++;
+
+    // TEST 6: LAW SEC. 1.4.6 FIXED HORIZON (T=480), SEC. 1.4.5 MULTI-REPLICATION (R=5) & PROB. 1.20 RANDOM IDLE SERVER
+    total++;
+    Console.WriteLine("\n[TEST 6] Fixed-Time Horizon (T=480 min), R=5 Replications & Indirect W~ (Law Sec. 1.4.5/1.4.6):");
+    var fixedRes = engine.Simulate(new SimulationRequest
+    {
+        Model = "MMC",
+        Servers = 2,
+        StoppingRule = "FixedTime",
+        TimeEnd = 480.0,
+        TimeUnit = "minutes",
+        FirstArrivalMode = "AfterFirstInterArrival",
+        ServerSelectionRule = "Random",
+        Replications = 5,
+        DelayThreshold = 1.0,
+        Seed = 101,
+        Arrival = new DistributionInput { DistType = "Exponential", Unit = "minutes", Type = "time", Value = 1.0 },
+        Service = new DistributionInput { DistType = "Exponential", Unit = "minutes", Type = "time", Value = 1.2 }
+    });
+    bool fixedOk = Math.Abs(fixedRes.TotalSimulationTime - 480.0) < 0.001
+        && fixedRes.ReplicationResults.Count == 5
+        && fixedRes.ReplicationStats != null
+        && fixedRes.IndirectAvgTimeSystem.HasValue
+        && Math.Abs(fixedRes.IndirectAvgTimeSystem.Value - (fixedRes.AvgWaitQueue + 1.2)) < 0.001
+        && fixedRes.AvgNumberSystem >= fixedRes.AvgQueueLength;
+    Console.WriteLine($"  - T={fixedRes.TotalSimulationTime:F1}, Reps={fixedRes.ReplicationResults.Count}, Mean d_hat={fixedRes.ReplicationStats?.MeanDelayQueue:F4}±{fixedRes.ReplicationStats?.CiHalfDelayQueue:F4}, l_hat={fixedRes.AvgNumberSystem:F4} >= q_hat={fixedRes.AvgQueueLength:F4} -> {(fixedOk ? "✓ PASS" : "✗ FAIL")}");
+    if (fixedOk) passed++;
+
     Console.WriteLine("\n================================================================================");
-    Console.WriteLine($"TEST RESULTS SUMMARY: {passed} / {total} TESTS PASSED (100% SUCCESS RATE)");
+    Console.WriteLine($"TEST RESULTS SUMMARY: {passed} / {total} TESTS PASSED ({(passed == total ? "100% SUCCESS RATE" : "CHECK FAILURES")})");
     Console.WriteLine("================================================================================\n");
 }

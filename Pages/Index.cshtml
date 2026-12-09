@@ -252,7 +252,7 @@
       </div>
 
       <div class="sim-grid-inputs">
-        <!-- Settings Bar (Servers, Customers, Time Unit, Priority Mode, Seed) -->
+        <!-- Settings Bar (Servers, Stopping Rule, Count/Horizon, Unit, Priority, Law Ch.1 Options) -->
         <div class="sim-control-bar">
           <div class="control-item">
             <label for="simServers">Servers (Pumps):
@@ -260,8 +260,53 @@
             </label>
           </div>
           <div class="control-item">
-            <label for="simCustomerCount">Vehicles (Customers):
-              <input id="simCustomerCount" type="number" min="3" max="500" value="10">
+            <label for="simStoppingRule">Stopping Rule:
+              <select id="simStoppingRule">
+                <option value="CustomersCompleted" selected>All N Customers Depart</option>
+                <option value="DelaysCompleted">n Delays Completed (Law Sec. 1.4)</option>
+                <option value="FixedTime">Fixed Horizon T (Law Sec. 1.4.6)</option>
+              </select>
+            </label>
+          </div>
+          <div class="control-item" id="simCustomerCountItem">
+            <label for="simCustomerCount"><span id="simCountLabel">Vehicles / Delays (n):</span>
+              <input id="simCustomerCount" type="number" min="1" max="2000" value="15">
+            </label>
+          </div>
+          <div class="control-item" id="simTimeEndItem" hidden>
+            <label for="simTimeEnd"><span>End Time (T<sub>end</sub>):</span>
+              <input id="simTimeEnd" type="number" step="any" min="0.1" value="480">
+            </label>
+          </div>
+          <div class="control-item">
+            <label for="simFirstArrival"><span>First Arrival (t<sub>1</sub>):</span>
+              <select id="simFirstArrival">
+                <option value="AfterFirstInterArrival" selected>t₁ = A₁ (Law Empty-Idle)</option>
+                <option value="AtZero">t₁ = 0 (Immediate)</option>
+              </select>
+            </label>
+          </div>
+          <div class="control-item">
+            <label for="simServerRule">Idle Server Rule:
+              <select id="simServerRule">
+                <option value="LowestId" selected>Lowest Pump ID (Prob. 1.19)</option>
+                <option value="Random">Random Idle (Prob. 1.20)</option>
+              </select>
+            </label>
+          </div>
+          <div class="control-item">
+            <label for="simReplications">Replications (R):
+              <input id="simReplications" type="number" min="1" max="50" value="1">
+            </label>
+          </div>
+          <div class="control-item">
+            <label for="simDelayThreshold">Delay Limit (&tau;):
+              <input id="simDelayThreshold" type="number" step="any" min="0" placeholder="Auto (1m)">
+            </label>
+          </div>
+          <div class="control-item">
+            <label for="simSeed">Seed (Optional):
+              <input id="simSeed" type="number" placeholder="Random">
             </label>
           </div>
           <div class="control-item">
@@ -278,11 +323,6 @@
               <button type="button" class="btn-toggle active" data-prio="None">FCFS / FIFO</button>
               <button type="button" class="btn-toggle" data-prio="Priority">Priority (1-High, 2-Normal, 3-Low)</button>
             </div>
-          </div>
-          <div class="control-item">
-            <label for="simSeed">Random Seed (Optional):
-              <input id="simSeed" type="number" placeholder="Random">
-            </label>
           </div>
         </div>
 
@@ -363,6 +403,9 @@
           <button id="runSimBtn" type="button" class="primary-btn">
             <span>🚀 Run Simulation</span>
           </button>
+          <button id="loadLawPresetBtn" type="button" class="preset-btn" title="Load Averill Law Ch. 1 Sec. 1.4.4 / Prob. 1.9 textbook M/M/1 parameters (E[A]=1 min, E[S]=0.5 min, n=1000 delays, R=10 replications)">
+            <span>📘 Law Ch. 1 Preset (M/M/1)</span>
+          </button>
           <button id="testPriorityBtn" type="button" class="test-btn" title="Run professor test case: C1(0,10,Normal), C2(1,2,Low), C3(2,2,High)">
             <span>🧪 Priority Test (C1-C3)</span>
           </button>
@@ -385,11 +428,11 @@
           <span id="simPrioBadge" class="sim-badge badge-prio">FCFS</span>
         </div>
         <div class="sim-clock-summary">
-          <span>Clock: <strong id="simTotalTime">0.00</strong> <span class="sim-unit-txt">sec</span></span>
+          <span>Clock (T): <strong id="simTotalTime">0.00</strong> <span class="sim-unit-txt">sec</span></span>
           <span class="sep-dot">•</span>
-          <span>Throughput: <strong id="simThroughput">0.0000</strong> <span class="sim-unit-txt">veh/sec</span></span>
+          <span>Throughput: <strong id="simThroughput">0.0000</strong> veh/<span class="sim-unit-txt">sec</span></span>
           <span class="sep-dot">•</span>
-          <span>Customers: <strong id="simCustomerCountVal">0</strong></span>
+          <span>Delays (n): <strong id="simCustomerCountVal">0</strong></span>
         </div>
       </div>
 
@@ -417,24 +460,29 @@
         <div class="sim-stat-card">
           <h3 class="stat-card-title">IN THE WAITING LINE</h3>
           <div class="stat-row">
-            <span class="stat-label">Average queue length (L<sub>q</sub>)</span>
+            <span class="stat-label">Time-avg queue length (q&#770; / L<sub>q</sub>)</span>
             <strong id="simLqVal" class="stat-num">0.0000</strong>
             <span class="stat-unit">vehicles</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">Average waiting time (W<sub>q</sub>)</span>
+            <span class="stat-label">Avg delay in queue (d&#770; / W<sub>q</sub>)</span>
             <strong id="simWqVal" class="stat-num">0.0000</strong>
             <span class="stat-unit sim-unit-txt">sec</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">Maximum wait in queue</span>
+            <span class="stat-label">Max delay in queue (max D<sub>i</sub>)</span>
             <strong id="simMaxWaitVal" class="stat-num">0.00</strong>
             <span class="stat-unit sim-unit-txt">sec</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">Maximum queue length</span>
+            <span class="stat-label">Max queue length (max Q)</span>
             <strong id="simMaxQueueVal" class="stat-num">0</strong>
             <span class="stat-unit">vehicles</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label" id="simExcessDelayLabel">Excess delay P(D &gt; &tau;)</span>
+            <strong id="simExcessDelayVal" class="stat-num">0.0%</strong>
+            <span class="stat-unit">delayed</span>
           </div>
         </div>
 
@@ -442,37 +490,42 @@
         <div class="sim-stat-card">
           <h3 class="stat-card-title">IN THE WHOLE SYSTEM</h3>
           <div class="stat-row">
-            <span class="stat-label">Average # in system (L)</span>
+            <span class="stat-label">Time-avg # in system (&#8467;&#770; / L)</span>
             <strong id="simLVal" class="stat-num">0.0000</strong>
             <span class="stat-unit">vehicles</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">Average turnaround time (W)</span>
+            <span class="stat-label">Avg time in system (w&#770; / W)</span>
             <strong id="simWVal" class="stat-num">0.0000</strong>
             <span class="stat-unit sim-unit-txt">sec</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">Total simulated duration (T)</span>
-            <strong id="simTotalSimVal" class="stat-num">0.00</strong>
+            <span class="stat-label">Indirect est. (w&#771; = d&#770; + E[S])</span>
+            <strong id="simIndirectWVal" class="stat-num">—</strong>
             <span class="stat-unit sim-unit-txt">sec</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">Vehicles who waited</span>
+            <span class="stat-label">Max time in system (max W<sub>i</sub>)</span>
+            <strong id="simMaxTimeSysVal" class="stat-num">0.00</strong>
+            <span class="stat-unit sim-unit-txt">sec</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">Vehicles who waited (D &gt; 0)</span>
             <strong id="simWaitedVal" class="stat-num">0 / 0</strong>
             <span id="simWaitedPct" class="stat-unit">(0.0%)</span>
           </div>
         </div>
 
-        <!-- 3. Arrivals, Service & Performance -->
+        <!-- 3. Arrivals, Service & Clock -->
         <div class="sim-stat-card">
-          <h3 class="stat-card-title">ARRIVALS & SERVICE</h3>
+          <h3 class="stat-card-title">ARRIVALS, SERVICE &amp; CLOCK</h3>
           <div class="stat-row">
-            <span class="stat-label">Avg inter-arrival time</span>
+            <span class="stat-label">Avg inter-arrival time (A<sub>i</sub>)</span>
             <strong id="simAvgInterArrVal" class="stat-num">0.00</strong>
             <span class="stat-unit sim-unit-txt">sec</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">Avg service time</span>
+            <span class="stat-label">Avg service time (S<sub>i</sub>)</span>
             <strong id="simAvgSvcVal" class="stat-num">0.00</strong>
             <span class="stat-unit sim-unit-txt">sec</span>
           </div>
@@ -482,9 +535,14 @@
             <span class="stat-unit sim-unit-txt">sec</span>
           </div>
           <div class="stat-row">
+            <span class="stat-label">Total simulated duration (T)</span>
+            <strong id="simTotalSimVal" class="stat-num">0.00</strong>
+            <span class="stat-unit sim-unit-txt">sec</span>
+          </div>
+          <div class="stat-row">
             <span class="stat-label">System throughput</span>
             <strong id="simThroughputCard" class="stat-num">0.0000</strong>
-            <span class="stat-unit">veh/sec</span>
+            <span class="stat-unit">veh/<span class="sim-unit-txt">sec</span></span>
           </div>
         </div>
 
@@ -494,6 +552,32 @@
           <div id="simPriorityList" class="priority-list">
             <p class="sim-hint">Run with Priority Mode enabled to inspect waiting times across High, Normal, and Low priorities.</p>
           </div>
+        </div>
+      </div>
+
+      <!-- Multi-Replication Summary (Shown when Replications R > 1, Law Sec. 1.4.5 / Prob. 1.9) -->
+      <div class="trace-container" id="simRepSection" hidden>
+        <div class="trace-head">
+          <div class="trace-title-group">
+            <h3>Multi-Replication Statistical Summary (Law Ch. 1 Sec. 1.4.5 / Prob. 1.9)</h3>
+            <span class="trace-sub" id="simRepSummaryText"></span>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="sim-table" id="repTable">
+            <thead>
+              <tr>
+                <th>REP #</th>
+                <th>DELAYS (n)</th>
+                <th>END CLOCK (T)</th>
+                <th>AVG DELAY d&#770;</th>
+                <th>AVG QUEUE q&#770;</th>
+                <th>AVG SYS TIME w&#770;</th>
+                <th>UTILIZATION u&#770;</th>
+              </tr>
+            </thead>
+            <tbody id="repTableBody"></tbody>
+          </table>
         </div>
       </div>
 
@@ -525,6 +609,7 @@
                 <th>TURNAROUND (W)</th>
                 <th>WAIT (Wq)</th>
                 <th>IDLE TIME</th>
+                <th>STATUS</th>
               </tr>
             </thead>
             <tbody id="traceTableBody"></tbody>
