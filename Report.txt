@@ -21,12 +21,12 @@ The repository follows a compact, print-friendly architecture with zero bloat:
 
 REPOSITORY STRUCTURE:
 - Controllers/
-  * QueueController.cs (95 lines): REST API endpoints (/api/calculate, /api/simulate,
-    /api/petrol-data, and /api/test-priority).
+  * QueueController.cs: REST API endpoints (/api/calculate, /api/simulate,
+    and /api/test-priority).
 - Models/
-  * QueueModels.cs (246 lines): Unified data models containing distribution inputs,
+  * QueueModels.cs: Unified data models containing distribution inputs,
     analytical calculation requests/responses, simulation requests, trace rows,
-    step points, server/priority metrics, and empirical dataset presets.
+    step points, server/priority metrics, and replication statistics.
 - Pages/
   * Index.cshtml (552 lines): Clean, luxury two-tab Razor Pages user interface
     (Tab 1: Analytical Queueing Models, Tab 2: Discrete-Event Simulator).

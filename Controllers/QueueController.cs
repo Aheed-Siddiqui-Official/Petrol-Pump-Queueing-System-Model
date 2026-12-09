@@ -62,16 +62,6 @@ public class QueueController : ControllerBase
     }
 
     /// <summary>
-    /// Returns baseline empirical metrics from the 300-vehicle petrol pump dataset
-    /// </summary>
-    [HttpGet("petrol-data")]
-    [ProducesResponseType(typeof(PetrolDataPreset), StatusCodes.Status200OK)]
-    public IActionResult GetPetrolData()
-    {
-        return Ok(_engine.GetPresetData());
-    }
-
-    /// <summary>
     /// Deterministic priority verification test:
     /// C1 (Arr: 0, Svc: 10, Normal P2), C2 (Arr: 1, Svc: 2, Low P3), C3 (Arr: 2, Svc: 2, High P1)
     /// In FCFS: C1 -> C2 -> C3

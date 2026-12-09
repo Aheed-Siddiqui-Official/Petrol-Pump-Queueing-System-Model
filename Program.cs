@@ -27,8 +27,16 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// Configure static files from wwwroot/
-app.UseStaticFiles();
+// Configure static files from wwwroot/ with no-store to prevent stale JS/CSS caching
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        ctx.Context.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+        ctx.Context.Response.Headers["Pragma"] = "no-cache";
+        ctx.Context.Response.Headers["Expires"] = "0";
+    }
+});
 
 app.UseRouting();
 app.UseCors();

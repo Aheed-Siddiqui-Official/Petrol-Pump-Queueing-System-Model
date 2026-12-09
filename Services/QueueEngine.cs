@@ -19,10 +19,6 @@ public class QueueEngine
         ["hours"] = "hour"
     };
 
-    private static readonly PetrolDataPreset CachedPreset = new();
-
-    public PetrolDataPreset GetPresetData() => CachedPreset;
-
     // ------------------------------------------------------------------------
     // 1. Analytical Queueing Calculator
     // Supports: M/M/1, M/M/c, M/G/1, M/G/c, G/G/1, G/G/c (c >= 1)
@@ -32,16 +28,10 @@ public class QueueEngine
         ArgumentNullException.ThrowIfNull(request);
 
         var rawModel = request.Model?.Trim().ToUpperInvariant() ?? "MM1";
-        var c = Math.Max(1, request.Servers);
+        var c = Math.Clamp(request.Servers, 1, 100);
 
         // Normalize model string
-        string model = rawModel switch
-        {
-            "MM1" or "MMC" => c > 1 ? "MMC" : "MM1",
-            "MG1" or "MGC" => c > 1 ? "MGC" : "MG1",
-            "GG1" or "GGC" => c > 1 ? "GGC" : "GG1",
-            _ => throw new ArgumentException($"Unknown queue model '{rawModel}'. Supported models: M/M/1, M/M/c, M/G/1, M/G/c, G/G/1, G/G/c.")
-        };
+        string model = NormalizeModelName(rawModel, c);
 
         var displayUnit = request.DisplayUnit?.Trim().ToLowerInvariant() ?? "minutes";
         if (!Units.TryGetValue(displayUnit, out _))
@@ -58,30 +48,18 @@ public class QueueEngine
         var r = lambda / mu; // traffic intensity (offered load)
         var rho = r / c;    // server utilization
 
-        var steps = new List<string>
-        {
-            $"1. λ = 1 / mean inter-arrival time = 1 / {F(arr.Mean)} = {F(lambda)} per {one}",
-            $"2. μ = 1 / mean service time = 1 / {F(svc.Mean)} = {F(mu)} per {one}",
-            $"3. c = {c} server{(c > 1 ? "s" : "")}, r = λ / μ = {F(lambda)} / {F(mu)} = {F(r)}",
-            $"4. ρ = r / c = {F(r)} / {c} = {F(rho)}"
-        };
-
         if (rho >= 1.0)
         {
-            steps.Add($"5. WARNING: System is unstable (ρ = {F(rho)} ≥ 1.0). Queue length and waiting times diverge to infinity in steady state.");
-            steps.Add("6. Steady-state metrics cannot be evaluated for overloaded systems. Finite-customer transient simulation is available in Tab 2.");
-
             return new QueueCalcResponse
             {
                 Model = model,
                 Servers = c,
                 IsStable = false,
-                Warning = $"System is unstable: utilization ρ = {F(rho)} ≥ 1.0. Arrival rate exceeds total service capacity ({c} × {F(mu)} = {F(c * mu)}/min).",
+                Warning = $"System is unstable: utilization ρ = {F(rho)} ≥ 1.0. Arrival rate exceeds total service capacity ({c} × {F(mu)} = {F(c * mu)}/{one}). Finite-horizon simulation is available in Tab 2.",
                 Results = new List<QueueMetricItem>
                 {
                     new() { Key = "rho", Label = "Utilization (ρ)", Value = Math.Round(rho, 4), Unit = string.Empty }
-                },
-                Steps = steps
+                }
             };
         }
 
@@ -92,37 +70,25 @@ public class QueueEngine
             case "MM1":
                 p0 = 1.0 - rho;
                 lq = Math.Pow(rho, 2) / (1.0 - rho);
-                steps.Add($"5. P0 = 1 - ρ = 1 - {F(rho)} = {F(p0)}");
-                steps.Add($"6. Lq = ρ² / (1 - ρ) = {F(rho)}² / (1 - {F(rho)}) = {F(lq)}");
                 break;
 
             case "MMC":
                 var (p0Mmc, erlangC) = CalculateErlangC(c, r, rho);
                 p0 = p0Mmc;
                 lq = (erlangC * rho) / (1.0 - rho);
-                steps.Add($"5. Erlang-C Probability C(c, r) = {F(erlangC)}, P0 = {F(p0)}");
-                steps.Add($"6. Lq = [C(c, r) × ρ] / (1 - ρ) = [{F(erlangC)} × {F(rho)}] / (1 - {F(rho)}) = {F(lq)}");
                 break;
 
             case "MG1": // Pollaczek-Khinchine Formula
                 p0 = 1.0 - rho;
                 var varS = Math.Pow(svc.Sd, 2);
                 lq = (Math.Pow(lambda, 2) * varS + Math.Pow(rho, 2)) / (2.0 * (1.0 - rho));
-                steps.Add($"5. σs² (service variance) = {F(svc.Sd)}² = {F(varS)}");
-                steps.Add($"6. Lq = (λ²σs² + ρ²) / [2(1 - ρ)] = ({F(lambda)}² × {F(varS)} + {F(rho)}²) / [2(1 - {F(rho)})] = {F(lq)}");
-                steps.Add($"7. P0 = 1 - ρ = {F(p0)}");
                 break;
 
             case "MGC": // Lee-Longton Approximation
                 var (p0Mgc, erlangCMgc) = CalculateErlangC(c, r, rho);
                 p0 = p0Mgc;
                 var cs2Mgc = Math.Pow(svc.Sd / svc.Mean, 2);
-                var lqMmcMgc = (erlangCMgc * rho) / (1.0 - rho);
-                lq = lqMmcMgc * ((1.0 + cs2Mgc) / 2.0);
-                steps.Add($"5. Cs² = (σs / mean)² = ({F(svc.Sd)} / {F(svc.Mean)})² = {F(cs2Mgc)}");
-                steps.Add($"6. Lq(M/M/c) = {F(lqMmcMgc)} (via Erlang-C C={F(erlangCMgc)})");
-                steps.Add($"7. Lq(M/G/c) ≈ Lq(M/M/c) × [(1 + Cs²) / 2] = {F(lqMmcMgc)} × [(1 + {F(cs2Mgc)}) / 2] = {F(lq)}");
-                steps.Add($"8. P0 ≈ {F(p0)}");
+                lq = ((erlangCMgc * rho) / (1.0 - rho)) * ((1.0 + cs2Mgc) / 2.0);
                 break;
 
             case "GG1": // Kingman / Sakasegawa Single-Server Approximation
@@ -131,10 +97,6 @@ public class QueueEngine
                 var cs2Gg1 = Math.Pow(svc.Sd / svc.Mean, 2);
                 var wqGg1 = (rho / (1.0 - rho)) * ((ca2Gg1 + cs2Gg1) / 2.0) * svc.Mean;
                 lq = lambda * wqGg1;
-                steps.Add($"5. Ca² = ({F(arr.Sd)} / {F(arr.Mean)})² = {F(ca2Gg1)}, Cs² = ({F(svc.Sd)} / {F(svc.Mean)})² = {F(cs2Gg1)}");
-                steps.Add($"6. Wq ≈ [ρ / (1 - ρ)] × [(Ca² + Cs²) / 2] × (1/μ) = [{F(rho)} / (1 - {F(rho)})] × [{F((ca2Gg1 + cs2Gg1) / 2.0)}] × {F(svc.Mean)} = {F(wqGg1)} {displayUnit}");
-                steps.Add($"7. Lq = λ × Wq = {F(lambda)} × {F(wqGg1)} = {F(lq)}");
-                steps.Add($"8. P0 ≈ 1 - ρ = {F(p0)}");
                 break;
 
             case "GGC": // Sakasegawa Multi-Server Approximation
@@ -144,9 +106,6 @@ public class QueueEngine
                 lq = (Math.Pow(rho, exponent) / (1.0 - rho)) * ((ca2Ggc + cs2Ggc) / 2.0);
                 var (p0Ggc, _) = CalculateErlangC(c, r, rho);
                 p0 = p0Ggc;
-                steps.Add($"5. Ca² = {F(ca2Ggc)}, Cs² = {F(cs2Ggc)}, Sakasegawa exponent √(2(c+1)) = {F(exponent)}");
-                steps.Add($"6. Lq ≈ [ρ^√(2(c+1)) / (1 - ρ)] × [(Ca² + Cs²) / 2] = [{F(Math.Pow(rho, exponent))} / {F(1.0 - rho)}] × {F((ca2Ggc + cs2Ggc) / 2.0)} = {F(lq)}");
-                steps.Add($"7. P0 ≈ {F(p0)} (M/M/c approximation)");
                 break;
 
             default:
@@ -156,11 +115,6 @@ public class QueueEngine
         wq = lq / lambda;
         var w = wq + (1.0 / mu);
         var l = lambda * w;
-
-        int stepNum = steps.Count + 1;
-        steps.Add($"{stepNum++}. Wq = Lq / λ = {F(lq)} / {F(lambda)} = {F(wq)} {displayUnit}");
-        steps.Add($"{stepNum++}. W = Wq + 1/μ = {F(wq)} + {F(svc.Mean)} = {F(w)} {displayUnit}");
-        steps.Add($"{stepNum++}. L = λ × W = {F(lambda)} × {F(w)} = {F(l)} vehicles");
 
         var results = new List<QueueMetricItem>
         {
@@ -177,8 +131,7 @@ public class QueueEngine
             Model = model,
             Servers = c,
             IsStable = true,
-            Results = results,
-            Steps = steps
+            Results = results
         };
     }
 
@@ -213,6 +166,8 @@ public class QueueEngine
         }
 
         var servers = Math.Clamp(request.Servers, 1, 10);
+        var model = NormalizeModelName(request.Model?.Trim().ToUpperInvariant() ?? "MM1", servers);
+        request.Model = model;
         var stoppingRule = NormalizeStoppingRule(request.StoppingRule);
         var targetCount = Math.Clamp(request.CustomerCount, 1, 2000);
         double timeEnd = 480.0;
@@ -723,6 +678,14 @@ public class QueueEngine
         if (r.Equals("FixedTime", StringComparison.OrdinalIgnoreCase)) return "FixedTime";
         return "CustomersCompleted";
     }
+
+    private static string NormalizeModelName(string rawModel, int c) => rawModel switch
+    {
+        "MM1" or "MMC" => c > 1 ? "MMC" : "MM1",
+        "MG1" or "MGC" => c > 1 ? "MGC" : "MG1",
+        "GG1" or "GGC" => c > 1 ? "GGC" : "GG1",
+        _ => throw new ArgumentException($"Unknown queue model '{rawModel}'. Supported models: M/M/1, M/M/c, M/G/1, M/G/c, G/G/1, G/G/c.")
+    };
 
     private static int SelectIdleServer(int servers, CustomerSimRecord?[] serverCust, bool randomIdleServer, Random rng)
     {

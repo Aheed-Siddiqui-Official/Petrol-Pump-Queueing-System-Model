@@ -8,6 +8,22 @@
 // ============================================================================
 
 const $ = (id) => document.getElementById(id);
+const setHidden = (id, val) => { const el = $(id); if (el) el.hidden = val; };
+const setText = (id, val) => { const el = $(id); if (el) el.textContent = val; };
+const setHtml = (id, val) => { const el = $(id); if (el) el.innerHTML = val; };
+const setVal = (id, val) => { const el = $(id); if (el) el.value = val; };
+const setClass = (id, cls) => { const el = $(id); if (el) el.className = cls; };
+const fmtOpt = (val, digits = 3) => (val !== null && val !== undefined && !isNaN(val)) ? Number(val).toFixed(digits) : '—';
+
+async function safeFetchJson(url, options) {
+  const res = await fetch(url, options);
+  const raw = await res.text();
+  let data = {};
+  if (raw) {
+    try { data = JSON.parse(raw); } catch { data = { error: raw }; }
+  }
+  return { ok: res.ok, status: res.status, data };
+}
 
 const METRIC_CONFIG = {
   rho: { icon: '⚡', label: 'Utilization (ρ)', desc: 'Pump capacity load fraction', colorClass: 'metric-rho' },
@@ -66,9 +82,7 @@ function setupAnalyticalCalculator() {
   $('displayUnit')?.addEventListener('change', refreshAnalyticalForm);
 
   $('calcBtn')?.addEventListener('click', handleCalculateAnalytical);
-  $('loadPresetAnalyticalBtn')?.addEventListener('click', loadPresetAnalytical);
   $('clearBtn')?.addEventListener('click', clearAnalyticalForm);
-  $('toggleStepsBtn')?.addEventListener('click', toggleStepsVisibility);
 
   refreshAnalyticalForm();
 }
@@ -109,10 +123,10 @@ function refreshAnalyticalForm() {
 }
 
 async function handleCalculateAnalytical() {
-  const model = $('model').value;
+  const model = $('model')?.value || 'GG1';
   const isMultiServer = ['MMC', 'MGC', 'GGC'].includes(model);
   const servers = isMultiServer ? Math.max(1, parseInt($('serversInput')?.value || '2', 10)) : 1;
-  const displayUnit = $('displayUnit').value;
+  const displayUnit = $('displayUnit')?.value || 'minutes';
 
   const arrVal = parseFloat($('arrValue')?.value);
   const arrSd = parseFloat($('arrSd')?.value);
@@ -129,28 +143,27 @@ async function handleCalculateAnalytical() {
     servers,
     displayUnit,
     arrival: {
-      unit: $('arrUnit').value,
-      type: $('arrType').value,
+      unit: $('arrUnit')?.value || 'minutes',
+      type: $('arrType')?.value || 'time',
       value: arrVal,
       sd: isNaN(arrSd) ? 0 : arrSd
     },
     service: {
-      unit: $('svcUnit').value,
-      type: $('svcType').value,
+      unit: $('svcUnit')?.value || 'minutes',
+      type: $('svcType')?.value || 'time',
       value: svcVal,
       sd: isNaN(svcSd) ? 0 : svcSd
     }
   };
 
   try {
-    const res = await fetch('/api/calculate', {
+    const { ok, data } = await safeFetchJson('/api/calculate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
 
-    const data = await res.json();
-    if (!res.ok) {
+    if (!ok) {
       showAnalyticalError(data.error || 'Calculation failed.');
       return;
     }
@@ -162,42 +175,50 @@ async function handleCalculateAnalytical() {
 }
 
 function renderAnalyticalResults(data) {
-  $('message').hidden = true;
-  $('gaugeBox').hidden = false;
-  $('cards').hidden = false;
+  const msgEl = $('message');
+  if (msgEl) {
+    if (data.warning) {
+      msgEl.hidden = false;
+      msgEl.textContent = '⚠️ ' + data.warning;
+      msgEl.style.color = '#fbbf24';
+    } else {
+      msgEl.hidden = true;
+    }
+  }
+  setHidden('gaugeBox', false);
+  setHidden('cards', false);
 
-  const rhoItem = data.results.find((r) => r.key === 'rho');
+  const results = Array.isArray(data.results) ? data.results : [];
+  const rhoItem = results.find((r) => r.key === 'rho');
   const rho = rhoItem ? rhoItem.value : 0;
   const pct = Math.min(100, Math.max(0, rho * 100));
 
-  $('gaugeFill').style.width = pct + '%';
-  $('gaugeText').textContent = pct.toFixed(1) + '%';
-
-  const statusPill = $('gaugeStatusPill');
-  const systemStatus = $('systemStatus');
+  const gaugeFill = $('gaugeFill');
+  if (gaugeFill) gaugeFill.style.width = pct + '%';
+  setText('gaugeText', pct.toFixed(1) + '%');
 
   if (rho >= 1.0 || !data.isStable) {
-    $('gaugeFill').style.background = 'linear-gradient(90deg, #f59e0b, #ef4444)';
-    statusPill.className = 'gauge-pill pill-hot';
-    statusPill.textContent = 'Overloaded (ρ ≥ 1.0)';
-    systemStatus.className = 'status-badge status-unstable';
-    systemStatus.textContent = 'Unstable in Theory';
+    if (gaugeFill) gaugeFill.style.background = 'linear-gradient(90deg, #f59e0b, #ef4444)';
+    setClass('gaugeStatusPill', 'gauge-pill pill-hot');
+    setText('gaugeStatusPill', 'Overloaded (ρ ≥ 1.0)');
+    setClass('systemStatus', 'status-badge status-unstable');
+    setText('systemStatus', 'Unstable in Theory');
   } else if (rho >= 0.85) {
-    $('gaugeFill').style.background = 'linear-gradient(90deg, #eab308, #f97316)';
-    statusPill.className = 'gauge-pill pill-warn';
-    statusPill.textContent = 'Heavy Load';
-    systemStatus.className = 'status-badge status-warn';
-    systemStatus.textContent = 'Heavy Congestion';
+    if (gaugeFill) gaugeFill.style.background = 'linear-gradient(90deg, #eab308, #f97316)';
+    setClass('gaugeStatusPill', 'gauge-pill pill-warn');
+    setText('gaugeStatusPill', 'Heavy Load');
+    setClass('systemStatus', 'status-badge status-warn');
+    setText('systemStatus', 'Heavy Congestion');
   } else {
-    $('gaugeFill').style.background = 'linear-gradient(90deg, #10b981, #ffd500)';
-    statusPill.className = 'gauge-pill pill-ok';
-    statusPill.textContent = 'Optimal Flow';
-    systemStatus.className = 'status-badge status-ready';
-    systemStatus.textContent = 'Operational';
+    if (gaugeFill) gaugeFill.style.background = 'linear-gradient(90deg, #10b981, #ffd500)';
+    setClass('gaugeStatusPill', 'gauge-pill pill-ok');
+    setText('gaugeStatusPill', 'Optimal Flow');
+    setClass('systemStatus', 'status-badge status-ready');
+    setText('systemStatus', 'Operational');
   }
 
   // Render Metric Cards
-  const cardsHtml = data.results.map((item) => {
+  const cardsHtml = results.map((item) => {
     const meta = METRIC_CONFIG[item.key] || { icon: '📊', label: item.label, desc: '', colorClass: '' };
     return `
       <div class="card ${meta.colorClass}">
@@ -205,78 +226,42 @@ function renderAnalyticalResults(data) {
           <span class="card-icon">${meta.icon}</span>
           <span class="card-label">${meta.label}</span>
         </div>
-        <div class="card-val">${item.value.toFixed(4)} <span class="card-unit">${item.unit}</span></div>
+        <div class="card-val">${item.value.toFixed(4)} <span class="card-unit">${escapeHtml(item.unit)}</span></div>
         <div class="card-desc">${meta.desc}</div>
       </div>
     `;
   }).join('');
-  $('cards').innerHTML = cardsHtml;
-
-  // Render Derivation Steps
-  const stepsBox = $('stepsBox');
-  const stepsList = $('stepsList');
-  if (data.steps && data.steps.length > 0) {
-    stepsBox.hidden = false;
-    stepsList.innerHTML = data.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join('');
-  } else {
-    stepsBox.hidden = true;
-  }
+  setHtml('cards', cardsHtml);
 }
 
 function showAnalyticalError(msg) {
-  $('message').hidden = false;
-  $('message').textContent = '⚠️ ' + msg;
-  $('message').style.color = '#f87171';
-  $('gaugeBox').hidden = true;
-  $('cards').hidden = true;
-  $('stepsBox').hidden = true;
-  $('systemStatus').className = 'status-badge status-unstable';
-  $('systemStatus').textContent = 'Error';
+  const msgEl = $('message');
+  if (msgEl) {
+    msgEl.hidden = false;
+    msgEl.textContent = '⚠️ ' + msg;
+    msgEl.style.color = '#f87171';
+  }
+  setHidden('gaugeBox', true);
+  setHidden('cards', true);
+  setClass('systemStatus', 'status-badge status-unstable');
+  setText('systemStatus', 'Error');
 }
 
 function clearAnalyticalForm() {
-  $('arrValue').value = '';
-  $('arrSd').value = '';
-  $('svcValue').value = '';
-  $('svcSd').value = '';
-  $('message').hidden = false;
-  $('message').textContent = 'Enter arrival and service parameters on the left and click Calculate Metrics.';
-  $('message').style.color = 'var(--muted)';
-  $('gaugeBox').hidden = true;
-  $('cards').hidden = true;
-  $('stepsBox').hidden = true;
-  $('systemStatus').className = 'status-badge status-ready';
-  $('systemStatus').textContent = 'Ready';
-}
-
-async function loadPresetAnalytical() {
-  try {
-    const res = await fetch('/api/petrol-data');
-    const preset = await res.json();
-    $('model').value = 'GG1';
-    $('arrUnit').value = 'seconds';
-    $('arrType').value = 'time';
-    $('arrValue').value = preset.interArrival.meanSec.toFixed(2);
-    $('arrSd').value = preset.interArrival.sdSec.toFixed(2);
-    $('svcUnit').value = 'seconds';
-    $('svcType').value = 'time';
-    $('svcValue').value = preset.service.meanSec.toFixed(2);
-    $('svcSd').value = preset.service.sdSec.toFixed(2);
-    $('displayUnit').value = 'minutes';
-    refreshAnalyticalForm();
-    await handleCalculateAnalytical();
-  } catch (e) {
-    showAnalyticalError('Failed to load empirical baseline: ' + e.message);
+  setVal('arrValue', '');
+  setVal('arrSd', '');
+  setVal('svcValue', '');
+  setVal('svcSd', '');
+  const msgEl = $('message');
+  if (msgEl) {
+    msgEl.hidden = false;
+    msgEl.textContent = 'Enter arrival and service parameters on the left and click Calculate Metrics.';
+    msgEl.style.color = 'var(--muted)';
   }
-}
-
-function toggleStepsVisibility() {
-  const stepsList = $('stepsList');
-  const btn = $('toggleStepsBtn');
-  if (!stepsList || !btn) return;
-  const isHidden = stepsList.style.display === 'none';
-  stepsList.style.display = isHidden ? 'flex' : 'none';
-  btn.textContent = isHidden ? 'Hide Steps' : 'Show Steps';
+  setHidden('gaugeBox', true);
+  setHidden('cards', true);
+  setClass('systemStatus', 'status-badge status-ready');
+  setText('systemStatus', 'Ready');
 }
 
 // ----------------------------------------------------------------------------
@@ -338,16 +323,27 @@ function setupDiscreteSimulator() {
     });
   });
 
-  // Distribution changes
+  // Distribution changes & server count sync
   $('simArrDist')?.addEventListener('change', updateDistExtraFields);
   $('simSvcDist')?.addEventListener('change', updateDistExtraFields);
   $('simStoppingRule')?.addEventListener('change', updateStoppingRuleInputs);
+  $('simServers')?.addEventListener('input', () => {
+    const c = parseInt($('simServers')?.value || '1', 10);
+    if (isNaN(c) || c < 1) return;
+    const prefix = simState.model.slice(0, 2);
+    const nextModel = prefix + (c > 1 ? 'C' : '1');
+    if (nextModel !== simState.model) {
+      simState.model = nextModel;
+      document.querySelectorAll('.model-toggle-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.simModel === nextModel);
+      });
+    }
+  });
 
   // Buttons
   $('runSimBtn')?.addEventListener('click', handleRunSimulation);
   $('loadLawPresetBtn')?.addEventListener('click', loadLawPresetSimulator);
   $('testPriorityBtn')?.addEventListener('click', handleRunPriorityTest);
-  $('loadPresetSimBtn')?.addEventListener('click', loadPresetSimulator);
   $('clearSimBtn')?.addEventListener('click', clearSimulator);
   $('copyTraceBtn')?.addEventListener('click', copyTraceTable);
 
@@ -488,7 +484,7 @@ async function handleRunSimulation() {
     priorityMode: simState.priorityMode,
     seed,
     arrival: {
-      distType: $('simArrDist').value,
+      distType: $('simArrDist')?.value || 'Exponential',
       unit: simState.timeUnit,
       type: simState.arrType,
       value: arrVal,
@@ -497,7 +493,7 @@ async function handleRunSimulation() {
       paramB: !isNaN(arrB) ? arrB : null
     },
     service: {
-      distType: $('simSvcDist').value,
+      distType: $('simSvcDist')?.value || 'Exponential',
       unit: simState.timeUnit,
       type: simState.svcType,
       value: svcVal,
@@ -508,14 +504,13 @@ async function handleRunSimulation() {
   };
 
   try {
-    const res = await fetch('/api/simulate', {
+    const { ok, data } = await safeFetchJson('/api/simulate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
 
-    const data = await res.json();
-    if (!res.ok) {
+    if (!ok) {
       alert('Simulation error: ' + (data.error || 'Failed to simulate.'));
       return;
     }
@@ -527,18 +522,15 @@ async function handleRunSimulation() {
 }
 
 async function handleRunPriorityTest() {
-  // Deterministic Professor / Viva Test:
-  // C1: Arr 0, Svc 10, Priority 2 (Normal)
-  // C2: Arr 1, Svc 2, Priority 3 (Low)
-  // C3: Arr 2, Svc 2, Priority 1 (High)
-  // Expected FCFS: C1 -> C2 -> C3
-  // Expected Priority: C1 -> C3 -> C2
   const mode = simState.priorityMode; // None or Priority
   try {
-    const res = await fetch(`/api/test-priority?mode=${mode}`);
-    const data = await res.json();
+    const { ok, data } = await safeFetchJson(`/api/test-priority?mode=${encodeURIComponent(mode)}`);
+    if (!ok) {
+      alert('Priority test error: ' + (data.error || 'Request failed.'));
+      return;
+    }
     renderSimulationResults(data);
-    alert(`🧪 Priority Test Completed!\nScheduling Discipline: ${data.priorityMode}\nExecution Order:\n${data.rows.map(r => `C${r.customerId} (Start: ${r.serviceStartTime}s, End: ${r.serviceEndTime}s, Prio: ${r.priorityName})`).join('  ➜  ')}`);
+    alert(`🧪 Priority Test Completed!\nScheduling Discipline: ${data.priorityMode}\nExecution Order:\n${(data.rows || []).map(r => `C${r.customerId} (Start: ${r.serviceStartTime}s, End: ${r.serviceEndTime}s, Prio: ${r.priorityName})`).join('  ➜  ')}`);
   } catch (err) {
     alert('Priority test error: ' + err.message);
   }
@@ -549,84 +541,87 @@ function renderSimulationResults(data) {
   if (!panel) return;
   panel.hidden = false;
 
+  const unit = data.timeUnit || 'seconds';
+  const prioModeText = data.priorityMode || 'FCFS';
+  const serverStats = Array.isArray(data.serverStats) ? data.serverStats : [];
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  const queueSteps = Array.isArray(data.queueStepHistory) ? data.queueStepHistory : [];
+
   // Header
-  const stopTag = data.stoppingRule === 'FixedTime' ? `T=${data.totalSimulationTime.toFixed(1)}`
-    : (data.stoppingRule === 'DelaysCompleted' ? `n=${data.numCustsDelayed} Delays` : `N=${data.customerCount} Served`);
-  $('simModelBadge').textContent = `${data.model} (${data.servers} Pump${data.servers > 1 ? 's' : ''} • ${stopTag})`;
-  $('simPrioBadge').textContent = data.priorityMode;
-  $('simPrioBadge').className = data.priorityMode.includes('Priority') ? 'sim-badge badge-prio prio-active' : 'sim-badge badge-prio';
-  $('simTotalTime').textContent = data.totalSimulationTime.toFixed(2);
-  $('simThroughput').textContent = data.throughput.toFixed(4);
-  $('simCustomerCountVal').textContent = `${data.numCustsDelayed} (${data.customersArrived} arr)`;
+  const stopTag = data.stoppingRule === 'FixedTime' ? `T=${(data.totalSimulationTime || 0).toFixed(1)}`
+    : (data.stoppingRule === 'DelaysCompleted' ? `n=${data.numCustsDelayed || 0} Delays` : `N=${data.customerCount || 0} Served`);
+  setText('simModelBadge', `${data.model} (${data.servers} Pump${data.servers > 1 ? 's' : ''} • ${stopTag})`);
+  setText('simPrioBadge', prioModeText);
+  setClass('simPrioBadge', prioModeText.includes('Priority') ? 'sim-badge badge-prio prio-active' : 'sim-badge badge-prio');
+  setText('simTotalTime', (data.totalSimulationTime || 0).toFixed(2));
+  setText('simThroughput', (data.throughput || 0).toFixed(4));
+  setText('simCustomerCountVal', `${data.numCustsDelayed || 0} (${data.customersArrived || 0} arr)`);
 
   // Utilization
-  const utilPct = (data.simulatedUtilization * 100).toFixed(1);
-  $('simUtilVal').textContent = utilPct + '%';
-  $('simUtilFill').style.width = Math.min(100, Math.max(0, data.simulatedUtilization * 100)) + '%';
-  $('simUtilFormula').textContent = `û = ∫B(t)dt / (${data.servers} × T) • ${data.stoppingRule} • t₁: ${data.firstArrivalMode === 'AtZero' ? '0' : 'A₁'}`;
+  const utilPct = ((data.simulatedUtilization || 0) * 100).toFixed(1);
+  setText('simUtilVal', utilPct + '%');
+  const utilFill = $('simUtilFill');
+  if (utilFill) utilFill.style.width = Math.min(100, Math.max(0, (data.simulatedUtilization || 0) * 100)) + '%';
+  setText('simUtilFormula', `û = ∫B(t)dt / (${data.servers} × T) • ${data.stoppingRule} • t₁: ${data.firstArrivalMode === 'AtZero' ? '0' : 'A₁'}`);
 
   // Server breakdown pills
-  const srvHtml = data.serverStats.map((s) => `
-    <span class="server-pill">Pump ${s.serverId}: <strong>${(s.utilization * 100).toFixed(1)}%</strong> (${s.customersServed} veh, idle: ${s.idleTime.toFixed(1)}${data.timeUnit.slice(0, 1)})</span>
+  const srvHtml = serverStats.map((s) => `
+    <span class="server-pill">Pump ${s.serverId}: <strong>${(s.utilization * 100).toFixed(1)}%</strong> (${s.customersServed} veh, idle: ${s.idleTime.toFixed(1)}${unit.slice(0, 1)})</span>
   `).join('');
-  $('simServerBreakdown').innerHTML = srvHtml;
+  setHtml('simServerBreakdown', srvHtml);
 
   // Theory vs Simulation alert
   renderTheoryComparison(data);
 
   // 4 Category Metric Cards
-  $('simLqVal').textContent = data.avgQueueLength.toFixed(4);
-  $('simWqVal').textContent = data.avgWaitQueue.toFixed(4);
-  $('simMaxWaitVal').textContent = data.maxWaitTime.toFixed(2);
-  $('simMaxQueueVal').textContent = data.maxQueueLength;
-  const exLabel = $('simExcessDelayLabel');
-  if (exLabel) exLabel.innerHTML = `Delayed &gt; ${data.delayThreshold.toFixed(2)} ${data.timeUnit.slice(0, -1)}`;
-  if ($('simExcessDelayVal')) $('simExcessDelayVal').textContent = `${(data.excessDelayProportion * 100).toFixed(1)}%`;
+  setText('simLqVal', (data.avgQueueLength || 0).toFixed(4));
+  setText('simWqVal', (data.avgWaitQueue || 0).toFixed(4));
+  setText('simMaxWaitVal', (data.maxWaitTime || 0).toFixed(2));
+  setText('simMaxQueueVal', data.maxQueueLength || 0);
+  setHtml('simExcessDelayLabel', `Delayed &gt; ${(data.delayThreshold || 0).toFixed(2)} ${unit.slice(0, -1)}`);
+  setText('simExcessDelayVal', `${((data.excessDelayProportion || 0) * 100).toFixed(1)}%`);
 
-  $('simLVal').textContent = data.avgNumberSystem.toFixed(4);
-  $('simWVal').textContent = data.avgTimeSystem.toFixed(4);
-  if ($('simIndirectWVal')) {
-    $('simIndirectWVal').textContent = (data.indirectAvgTimeSystem !== null && data.indirectAvgTimeSystem !== undefined)
-      ? data.indirectAvgTimeSystem.toFixed(4) : '—';
-  }
-  if ($('simMaxTimeSysVal')) $('simMaxTimeSysVal').textContent = data.maxTimeSystem.toFixed(2);
-  $('simTotalSimVal').textContent = data.totalSimulationTime.toFixed(2);
-  $('simWaitedVal').textContent = `${data.customersWaitedCount} / ${data.customerCount}`;
-  $('simWaitedPct').textContent = `(${data.customersWaitedPercent.toFixed(1)}%)`;
+  setText('simLVal', (data.avgNumberSystem || 0).toFixed(4));
+  setText('simWVal', (data.avgTimeSystem || 0).toFixed(4));
+  setText('simIndirectWVal', (data.indirectAvgTimeSystem !== null && data.indirectAvgTimeSystem !== undefined)
+    ? data.indirectAvgTimeSystem.toFixed(4) : '—');
+  setText('simMaxTimeSysVal', (data.maxTimeSystem || 0).toFixed(2));
+  setText('simTotalSimVal', (data.totalSimulationTime || 0).toFixed(2));
+  setText('simWaitedVal', `${data.customersWaitedCount || 0} / ${data.customerCount || 0}`);
+  setText('simWaitedPct', `(${(data.customersWaitedPercent || 0).toFixed(1)}%)`);
 
-  $('simAvgInterArrVal').textContent = data.avgInterArrivalTime.toFixed(2);
-  $('simAvgSvcVal').textContent = data.avgServiceTime.toFixed(2);
-  const totalIdle = data.serverStats.reduce((acc, s) => acc + s.idleTime, 0);
-  $('simIdleTotalVal').textContent = totalIdle.toFixed(2);
-  $('simThroughputCard').textContent = data.throughput.toFixed(4);
+  setText('simAvgInterArrVal', (data.avgInterArrivalTime || 0).toFixed(2));
+  setText('simAvgSvcVal', (data.avgServiceTime || 0).toFixed(2));
+  const totalIdle = serverStats.reduce((acc, s) => acc + s.idleTime, 0);
+  setText('simIdleTotalVal', totalIdle.toFixed(2));
+  setText('simThroughputCard', (data.throughput || 0).toFixed(4));
 
   // Multi-Replication Summary
   renderReplicationSection(data);
 
   // Priority List
-  const prioList = $('simPriorityList');
   if (data.priorityStats && data.priorityStats.length > 0) {
-    prioList.innerHTML = data.priorityStats.map((p) => `
+    setHtml('simPriorityList', data.priorityStats.map((p) => `
       <div class="prio-stat-item">
-        <span class="prio-badge prio-${p.priority}">${p.priorityName} (P${p.priority})</span>
+        <span class="prio-badge prio-${p.priority}">${escapeHtml(p.priorityName)} (P${p.priority})</span>
         <span>Count: <strong>${p.count}</strong></span>
-        <span>Avg Wait: <strong>${p.avgWaitQueue.toFixed(2)} ${data.timeUnit.slice(0, -1)}</strong></span>
-        <span>Avg Turnaround: <strong>${p.avgTimeSystem.toFixed(2)} ${data.timeUnit.slice(0, -1)}</strong></span>
+        <span>Avg Wait: <strong>${p.avgWaitQueue.toFixed(2)} ${unit.slice(0, -1)}</strong></span>
+        <span>Avg Turnaround: <strong>${p.avgTimeSystem.toFixed(2)} ${unit.slice(0, -1)}</strong></span>
       </div>
-    `).join('');
+    `).join(''));
   } else {
-    prioList.innerHTML = '<p class="sim-hint">FCFS discipline active: All customers served in arrival order.</p>';
+    setHtml('simPriorityList', '<p class="sim-hint">FCFS discipline active: All customers served in arrival order.</p>');
   }
 
   // Simulation Trace Table
-  renderTraceTable(data.rows, data.timeUnit);
+  renderTraceTable(rows, unit);
 
   // 5 Compulsory Visualizations
-  renderGanttChart(data.rows, data.servers, data.totalSimulationTime, data.priorityMode.includes('Priority'), data.timeUnit);
-  renderWaitingTimeGraph(data.rows, data.timeUnit);
-  renderInterArrivalGraph(data.rows, data.timeUnit);
-  renderTurnaroundGraph(data.rows, data.timeUnit);
-  renderQueueStepGraph(data.queueStepHistory, data.totalSimulationTime, data.avgQueueLength, data.timeUnit);
+  renderGanttChart(rows, data.servers, data.totalSimulationTime, prioModeText.includes('Priority'), unit);
+  renderWaitingTimeGraph(rows, unit);
+  renderInterArrivalGraph(rows, unit);
+  renderTurnaroundGraph(rows, unit);
+  renderQueueStepGraph(queueSteps, data.totalSimulationTime, data.avgQueueLength, unit);
 
   panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -691,10 +686,10 @@ function renderTheoryComparison(data) {
     box.innerHTML = `
       <div class="theory-title">⚖️ Theory (Steady-State) vs Simulation${repLabel} (ρ_theo = ${theoRho.toFixed(4)})</div>
       <div class="theory-grid">
-        <span>Theoretical Lq: <strong>${data.theoreticalLq ? data.theoreticalLq.toFixed(3) : '—'}</strong> vs Simulated q̂: <strong>${qMean.toFixed(3)}</strong></span>
-        <span>Theoretical Wq: <strong>${data.theoreticalWq ? data.theoreticalWq.toFixed(3) : '—'}</strong> vs Simulated d̂: <strong>${dMean.toFixed(3)}</strong></span>
-        <span>Theoretical L: <strong>${data.theoreticalL ? data.theoreticalL.toFixed(3) : '—'}</strong> vs Simulated ℓ̂ (Rep 1): <strong>${data.avgNumberSystem.toFixed(3)}</strong></span>
-        <span>Theoretical W: <strong>${data.theoreticalW ? data.theoreticalW.toFixed(3) : '—'}</strong> vs Simulated ŵ: <strong>${wMean.toFixed(3)}</strong></span>
+        <span>Theoretical Lq: <strong>${fmtOpt(data.theoreticalLq, 3)}</strong> vs Simulated q̂: <strong>${qMean.toFixed(3)}</strong></span>
+        <span>Theoretical Wq: <strong>${fmtOpt(data.theoreticalWq, 3)}</strong> vs Simulated d̂: <strong>${dMean.toFixed(3)}</strong></span>
+        <span>Theoretical L: <strong>${fmtOpt(data.theoreticalL, 3)}</strong> vs Simulated ℓ̂ (Rep 1): <strong>${(data.avgNumberSystem || 0).toFixed(3)}</strong></span>
+        <span>Theoretical W: <strong>${fmtOpt(data.theoreticalW, 3)}</strong> vs Simulated ŵ: <strong>${wMean.toFixed(3)}</strong></span>
       </div>
       ${prioNote}
     `;
@@ -733,9 +728,9 @@ function renderTraceTable(rows, timeUnit) {
     `;
   }).join('');
 
-  tbody.innerHTML = html;
+  setHtml('traceTableBody', html);
   const truncNote = rows.length > 150 ? ` — showing first 150 of ${rows.length} rows` : '';
-  $('traceSubTitle').textContent = `(${rows.length} vehicles, times in ${timeUnit}${truncNote})`;
+  setText('traceSubTitle', `(${rows.length} vehicles, times in ${timeUnit}${truncNote})`);
 }
 
 function copyTraceTable() {
@@ -758,45 +753,6 @@ function copyTraceTable() {
   });
 }
 
-async function loadPresetSimulator() {
-  try {
-    const res = await fetch('/api/petrol-data');
-    const preset = await res.json();
-    simState.model = 'GG1';
-    document.querySelectorAll('.model-toggle-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.simModel === 'GG1');
-    });
-
-    $('simServers').value = '1';
-    if ($('simStoppingRule')) $('simStoppingRule').value = 'CustomersCompleted';
-    $('simCustomerCount').value = '15';
-    if ($('simFirstArrival')) $('simFirstArrival').value = 'AfterFirstInterArrival';
-    if ($('simServerRule')) $('simServerRule').value = 'LowestId';
-    if ($('simReplications')) $('simReplications').value = '1';
-    if ($('simDelayThreshold')) $('simDelayThreshold').value = '60';
-    updateStoppingRuleInputs();
-
-    simState.timeUnit = 'seconds';
-    $('simTimeUnitGroup').querySelectorAll('.btn-toggle').forEach((b) => {
-      b.classList.toggle('active', b.dataset.unit === 'seconds');
-    });
-
-    $('simArrDist').value = 'Empirical';
-    $('simArrValue').value = preset.interArrival.meanSec.toFixed(2);
-    $('simArrParamB').value = preset.interArrival.sdSec.toFixed(2);
-
-    $('simSvcDist').value = 'Empirical';
-    $('simSvcValue').value = preset.service.meanSec.toFixed(2);
-    $('simSvcParamB').value = preset.service.sdSec.toFixed(2);
-
-    updateDistExtraFields();
-    updateSimLabels();
-    await handleRunSimulation();
-  } catch (err) {
-    alert('Failed to load empirical simulator preset: ' + err.message);
-  }
-}
-
 async function loadLawPresetSimulator() {
   try {
     simState.model = 'MM1';
@@ -804,25 +760,25 @@ async function loadLawPresetSimulator() {
       b.classList.toggle('active', b.dataset.simModel === 'MM1');
     });
 
-    $('simServers').value = '1';
-    if ($('simStoppingRule')) $('simStoppingRule').value = 'DelaysCompleted';
-    $('simCustomerCount').value = '1000';
-    if ($('simFirstArrival')) $('simFirstArrival').value = 'AfterFirstInterArrival';
-    if ($('simServerRule')) $('simServerRule').value = 'LowestId';
-    if ($('simReplications')) $('simReplications').value = '10';
-    if ($('simDelayThreshold')) $('simDelayThreshold').value = '1';
-    if ($('simSeed')) $('simSeed').value = '42';
+    setVal('simServers', '1');
+    setVal('simStoppingRule', 'DelaysCompleted');
+    setVal('simCustomerCount', '1000');
+    setVal('simFirstArrival', 'AfterFirstInterArrival');
+    setVal('simServerRule', 'LowestId');
+    setVal('simReplications', '10');
+    setVal('simDelayThreshold', '1');
+    setVal('simSeed', '42');
     updateStoppingRuleInputs();
 
     simState.timeUnit = 'minutes';
-    $('simTimeUnitGroup').querySelectorAll('.btn-toggle').forEach((b) => {
+    $('simTimeUnitGroup')?.querySelectorAll('.btn-toggle').forEach((b) => {
       b.classList.toggle('active', b.dataset.unit === 'minutes');
     });
 
-    $('simArrDist').value = 'Exponential';
-    $('simArrValue').value = '1';
-    $('simSvcDist').value = 'Exponential';
-    $('simSvcValue').value = '0.5';
+    setVal('simArrDist', 'Exponential');
+    setVal('simArrValue', '1');
+    setVal('simSvcDist', 'Exponential');
+    setVal('simSvcValue', '0.5');
 
     updateDistExtraFields();
     updateSimLabels();
@@ -833,10 +789,10 @@ async function loadLawPresetSimulator() {
 }
 
 function clearSimulator() {
-  $('simArrValue').value = '';
-  $('simSvcValue').value = '';
-  $('simSeed').value = '';
-  $('simResultPanel').hidden = true;
+  setVal('simArrValue', '');
+  setVal('simSvcValue', '');
+  setVal('simSeed', '');
+  setHidden('simResultPanel', true);
 }
 
 // ----------------------------------------------------------------------------
@@ -971,11 +927,14 @@ function renderSvgGraph(containerId, points, xLabel, yLabel, strokeColor, isStep
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const maxX = Math.max(1, Math.max(...points.map((p) => p.x)));
-  const maxY = Math.max(1, Math.max(...points.map((p) => p.y)));
+  const maxXRaw = points.length > 0 ? Math.max(...points.map((p) => p.x)) : 1;
+  const maxX = maxXRaw > 0 ? maxXRaw : 1;
+  const maxYRaw = points.length > 0 ? Math.max(...points.map((p) => p.y)) : 1;
+  const maxY = maxYRaw > 0 ? maxYRaw : 1;
 
   const scaleX = (x) => padLeft + (x / maxX) * plotW;
   const scaleY = (y) => padTop + plotH - (y / maxY) * plotH;
+  const fmtTick = (v) => (v > 0 && v < 1) ? v.toFixed(3) : v.toFixed(1);
 
   // Gridlines and Y ticks
   let yTicks = [0, maxY * 0.5, maxY];
@@ -987,13 +946,13 @@ function renderSvgGraph(containerId, points, xLabel, yLabel, strokeColor, isStep
   for (let yt of yTicks) {
     const yPos = scaleY(yt);
     svg += `<line x1="${padLeft}" y1="${yPos}" x2="${width - padRight}" y2="${yPos}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3,3" />`;
-    svg += `<text x="${padLeft - 8}" y="${yPos + 4}" fill="#8493af" font-size="10" text-anchor="end">${yt.toFixed(1)}</text>`;
+    svg += `<text x="${padLeft - 8}" y="${yPos + 4}" fill="#8493af" font-size="10" text-anchor="end">${fmtTick(yt)}</text>`;
   }
 
   for (let xt of xTicks) {
     const xPos = scaleX(xt);
     svg += `<line x1="${xPos}" y1="${padTop}" x2="${xPos}" y2="${padTop + plotH}" stroke="rgba(255,255,255,0.06)" />`;
-    svg += `<text x="${xPos}" y="${height - padBottom + 16}" fill="#8493af" font-size="10" text-anchor="middle">${xt.toFixed(1)}</text>`;
+    svg += `<text x="${xPos}" y="${height - padBottom + 16}" fill="#8493af" font-size="10" text-anchor="middle">${fmtTick(xt)}</text>`;
   }
 
   // Axes lines
