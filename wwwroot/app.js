@@ -371,8 +371,6 @@ function setupDiscreteSimulator() {
 
   // Buttons
   $('runSimBtn')?.addEventListener('click', handleRunSimulation);
-  $('loadLawPresetBtn')?.addEventListener('click', loadLawPresetSimulator);
-  $('testPriorityBtn')?.addEventListener('click', handleRunPriorityTest);
   $('clearSimBtn')?.addEventListener('click', clearSimulator);
   $('copyTraceBtn')?.addEventListener('click', copyTraceTable);
 
@@ -547,21 +545,6 @@ async function handleRunSimulation() {
     renderSimulationResults(data);
   } catch (err) {
     alert('Network or server error: ' + err.message);
-  }
-}
-
-async function handleRunPriorityTest() {
-  const mode = simState.priorityMode; // None or Priority
-  try {
-    const { ok, data } = await safeFetchJson(`/api/test-priority?mode=${encodeURIComponent(mode)}`);
-    if (!ok) {
-      alert('Priority test error: ' + (data.error || 'Request failed.'));
-      return;
-    }
-    renderSimulationResults(data);
-    alert(`🧪 Priority Test Completed!\nScheduling Discipline: ${data.priorityMode}\nExecution Order:\n${(data.rows || []).map(r => `C${r.customerId} (Start: ${r.serviceStartTime}s, End: ${r.serviceEndTime}s, Prio: ${r.priorityName})`).join('  ➜  ')}`);
-  } catch (err) {
-    alert('Priority test error: ' + err.message);
   }
 }
 
@@ -811,41 +794,6 @@ function copyTraceTable() {
   }).catch(() => {
     alert('Unable to copy table automatically.');
   });
-}
-
-async function loadLawPresetSimulator() {
-  try {
-    simState.model = 'MM1';
-    document.querySelectorAll('.model-toggle-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.simModel === 'MM1');
-    });
-
-    setVal('simServers', '1');
-    setVal('simStoppingRule', 'DelaysCompleted');
-    setVal('simCustomerCount', '1000');
-    setVal('simFirstArrival', 'AfterFirstInterArrival');
-    setVal('simServerRule', 'LowestId');
-    setVal('simReplications', '10');
-    setVal('simDelayThreshold', '1');
-    setVal('simSeed', '42');
-    updateStoppingRuleInputs();
-
-    simState.timeUnit = 'minutes';
-    $('simTimeUnitGroup')?.querySelectorAll('.btn-toggle').forEach((b) => {
-      b.classList.toggle('active', b.dataset.unit === 'minutes');
-    });
-
-    setVal('simArrDist', 'Exponential');
-    setVal('simArrValue', '1');
-    setVal('simSvcDist', 'Exponential');
-    setVal('simSvcValue', '0.5');
-
-    updateDistExtraFields();
-    updateSimLabels();
-    await handleRunSimulation();
-  } catch (err) {
-    alert('Failed to load Law textbook preset: ' + err.message);
-  }
 }
 
 function clearSimulator() {

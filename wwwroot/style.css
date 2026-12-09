@@ -215,28 +215,6 @@ main {
   flex-shrink: 0;
 }
 
-.preset-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  background: linear-gradient(135deg, rgba(255, 213, 0, 0.22) 0%, rgba(255, 213, 0, 0.1) 100%);
-  border: 1.5px solid var(--accent);
-  border-radius: var(--radius-md);
-  color: var(--accent-light);
-  cursor: pointer;
-  transition: all 0.25s ease;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3), 0 0 12px var(--accent-subtle);
-  text-align: left;
-}
-
-.preset-btn:hover {
-  background: linear-gradient(135deg, rgba(255, 213, 0, 0.35) 0%, rgba(255, 213, 0, 0.18) 100%);
-  box-shadow: 0 6px 24px var(--accent-glow);
-  transform: translateY(-2px);
-  color: #ffffff;
-}
-
 .btn-icon {
   font-size: 1.35rem;
 }
@@ -757,7 +735,7 @@ select {
 
 @media (prefers-reduced-motion: reduce) {
   #gaugeFill { transition: none; }
-  .card, .preset-btn, .primary-btn { transition: none; }
+  .card, .primary-btn { transition: none; }
 }
 
 /* ==========================================================================
@@ -1506,48 +1484,6 @@ select {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--line-subtle);
-}
-
-.preset-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 18px;
-  background: rgba(255, 213, 0, 0.12);
-  color: var(--accent);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  font-weight: 700;
-  font-size: 0.86rem;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.preset-btn:hover {
-  background: rgba(255, 213, 0, 0.22);
-  box-shadow: 0 0 12px var(--accent-glow);
-  transform: translateY(-1px);
-}
-
-.test-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 18px;
-  background: rgba(139, 92, 246, 0.15);
-  color: #a78bfa;
-  border: 1px solid rgba(139, 92, 246, 0.4);
-  border-radius: var(--radius-sm);
-  font-weight: 700;
-  font-size: 0.86rem;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.test-btn:hover {
-  background: rgba(139, 92, 246, 0.25);
-  box-shadow: 0 0 14px rgba(139, 92, 246, 0.4);
-  transform: translateY(-1px);
 }
 
 /* Priority Badges */
