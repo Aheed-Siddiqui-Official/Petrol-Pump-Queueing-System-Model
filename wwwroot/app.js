@@ -577,12 +577,14 @@ function renderSimulationResults(data) {
   const queueSteps = Array.isArray(data.queueStepHistory) ? data.queueStepHistory : [];
 
   // Header
-  const stopTag = data.stoppingRule === 'FixedTime' ? `T=${(data.totalSimulationTime || 0).toFixed(1)}`
+  const totalT = data.totalSimulationTime || 0;
+  const stopTag = data.stoppingRule === 'FixedTime' ? `T=${totalT < 2 ? totalT.toFixed(2) : totalT.toFixed(1)}`
     : (data.stoppingRule === 'DelaysCompleted' ? `n=${data.numCustsDelayed || 0} Delays` : `N=${data.customerCount || 0} Served`);
+  const cardDec = unit === 'hours' ? 4 : 2;
   setText('simModelBadge', `${data.model} (${data.servers} Pump${data.servers > 1 ? 's' : ''} • ${stopTag})`);
   setText('simPrioBadge', prioModeText);
   setClass('simPrioBadge', prioModeText.includes('Priority') ? 'sim-badge badge-prio prio-active' : 'sim-badge badge-prio');
-  setText('simTotalTime', (data.totalSimulationTime || 0).toFixed(2));
+  setText('simTotalTime', totalT.toFixed(cardDec));
   setText('simThroughput', (data.throughput || 0).toFixed(4));
   setText('simCustomerCountVal', `${data.numCustsDelayed || 0} (${data.customersArrived || 0} arr)`);
 
@@ -595,7 +597,7 @@ function renderSimulationResults(data) {
 
   // Server breakdown pills
   const srvHtml = serverStats.map((s) => `
-    <span class="server-pill">Pump ${s.serverId}: <strong>${(s.utilization * 100).toFixed(1)}%</strong> (${s.customersServed} veh, idle: ${s.idleTime.toFixed(1)}${unit.slice(0, 1)})</span>
+    <span class="server-pill">Pump ${s.serverId}: <strong>${(s.utilization * 100).toFixed(1)}%</strong> (${s.customersServed} veh, idle: ${s.idleTime < 1 ? s.idleTime.toFixed(3) : s.idleTime.toFixed(1)}${unit.slice(0, 1)})</span>
   `).join('');
   setHtml('simServerBreakdown', srvHtml);
 
@@ -605,11 +607,11 @@ function renderSimulationResults(data) {
   // 4 Category Metric Cards
   setText('simLqVal', (data.avgQueueLength || 0).toFixed(4));
   setText('simWqVal', (data.avgWaitQueue || 0).toFixed(4));
-  setText('simMaxWaitVal', (data.maxWaitTime || 0).toFixed(2));
+  setText('simMaxWaitVal', (data.maxWaitTime || 0).toFixed(cardDec));
   setText('simMaxQueueVal', data.maxQueueLength || 0);
-  setHtml('simExcessDelayLabel', `Delayed &gt; ${(data.delayThreshold || 0).toFixed(2)} ${unit.slice(0, -1)}`);
+  setHtml('simExcessDelayLabel', `Delayed &gt; ${(data.delayThreshold || 0).toFixed(cardDec)} ${unit.slice(0, -1)}`);
   setText('simExcessDelayVal', `${((data.excessDelayProportion || 0) * 100).toFixed(1)}%`);
-  setHtml('simCumDelayLabel', `Cumulative P(D &le; ${(data.delayThreshold || 0).toFixed(2)})`);
+  setHtml('simCumDelayLabel', `Cumulative P(D &le; ${(data.delayThreshold || 0).toFixed(cardDec)})`);
   setText('simCumDelayVal', `${((data.cumulativeDelayProportion ?? (1 - (data.excessDelayProportion || 0))) * 100).toFixed(1)}%`);
   setText('simZeroWaitVal', `${((data.zeroWaitProbability || 0) * 100).toFixed(1)}%`);
 
@@ -617,15 +619,15 @@ function renderSimulationResults(data) {
   setText('simWVal', (data.avgTimeSystem || 0).toFixed(4));
   setText('simIndirectWVal', (data.indirectAvgTimeSystem !== null && data.indirectAvgTimeSystem !== undefined)
     ? data.indirectAvgTimeSystem.toFixed(4) : '—');
-  setText('simMaxTimeSysVal', (data.maxTimeSystem || 0).toFixed(2));
-  setText('simTotalSimVal', (data.totalSimulationTime || 0).toFixed(2));
+  setText('simMaxTimeSysVal', (data.maxTimeSystem || 0).toFixed(cardDec));
+  setText('simTotalSimVal', totalT.toFixed(cardDec));
   setText('simWaitedVal', `${data.customersWaitedCount || 0} / ${data.customerCount || 0}`);
   setText('simWaitedPct', `(${(data.customersWaitedPercent || 0).toFixed(1)}%)`);
 
-  setText('simAvgInterArrVal', (data.avgInterArrivalTime || 0).toFixed(2));
-  setText('simAvgSvcVal', (data.avgServiceTime || 0).toFixed(2));
+  setText('simAvgInterArrVal', (data.avgInterArrivalTime || 0).toFixed(cardDec));
+  setText('simAvgSvcVal', (data.avgServiceTime || 0).toFixed(cardDec));
   const totalIdle = serverStats.reduce((acc, s) => acc + s.idleTime, 0);
-  setText('simIdleTotalVal', totalIdle.toFixed(2));
+  setText('simIdleTotalVal', totalIdle.toFixed(cardDec));
   setText('simThroughputCard', (data.throughput || 0).toFixed(4));
 
   // Multi-Replication Summary
@@ -868,8 +870,9 @@ function renderGanttChart(rows, servers, totalSimTime, isPriority, timeUnit) {
   const capped = serviceRows.length > 150;
   const visibleRows = capped ? serviceRows.slice(0, 150) : serviceRows;
   const maxShownTime = capped && visibleRows.length > 0
-    ? Math.max(...visibleRows.map((r) => Math.min(totalSimTime, r.serviceEndTime)), 1)
+    ? Math.max(...visibleRows.map((r) => Math.min(totalSimTime, r.serviceEndTime)), 1e-6)
     : totalSimTime;
+  const ganttDec = maxShownTime < 2 ? 3 : (maxShownTime < 20 ? 2 : 1);
 
   let html = '<div class="gantt-lanes">';
   for (let s = 1; s <= servers; s++) {
@@ -898,8 +901,8 @@ function renderGanttChart(rows, servers, totalSimTime, isPriority, timeUnit) {
       const prioClass = isPriority ? `bar-prio-${r.priority}` : (s % 2 === 1 ? 'bar-p1' : 'bar-p2');
 
       html += `
-        <div class="gantt-bar ${prioClass}" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="C${r.customerId} (${r.priorityName}, ${r.status}): Start ${r.serviceStartTime.toFixed(2)}, End ${effectiveEnd.toFixed(2)}, Wait ${r.waitInQueue.toFixed(2)}">
-          <span class="bar-label">C${r.customerId} (${(effectiveEnd - r.serviceStartTime).toFixed(1)}${uAbbr})</span>
+        <div class="gantt-bar ${prioClass}" style="left: ${leftPct.toFixed(2)}%; width: ${widthPct.toFixed(2)}%;" title="C${r.customerId} (${r.priorityName}, ${r.status}): Start ${r.serviceStartTime.toFixed(ganttDec)}, End ${effectiveEnd.toFixed(ganttDec)}, Wait ${r.waitInQueue.toFixed(ganttDec)}">
+          <span class="bar-label">C${r.customerId} (${(effectiveEnd - r.serviceStartTime).toFixed(ganttDec)}${uAbbr})</span>
         </div>
       `;
       lastEnd = effectiveEnd;
@@ -913,7 +916,7 @@ function renderGanttChart(rows, servers, totalSimTime, isPriority, timeUnit) {
   html += '</div>';
 
   // Dynamic Time Scale
-  const ticks = [0, 0.25, 0.5, 0.75, 1.0].map((f) => (maxShownTime * f).toFixed(1) + uAbbr);
+  const ticks = [0, 0.25, 0.5, 0.75, 1.0].map((f) => (maxShownTime * f).toFixed(ganttDec) + uAbbr);
   html += `
     <div class="gantt-scale">
       <div class="gantt-lane-label" style="opacity: 0;">Time</div>
