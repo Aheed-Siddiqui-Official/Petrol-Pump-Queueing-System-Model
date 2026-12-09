@@ -18,8 +18,24 @@ public class QueueCalcRequest
     public string Model { get; set; } = "MM1"; // MM1, MMc, MG1, MGc, GG1, GGc
     public int Servers { get; set; } = 1;
     public string DisplayUnit { get; set; } = "minutes";
+    public double? WaitThreshold { get; set; } // Optional target t for M/M/1 & M/M/c CDF P(Wq <= t)
     public DistributionInput? Arrival { get; set; }
     public DistributionInput? Service { get; set; }
+}
+
+public class ProbabilityBin
+{
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = string.Empty;
+
+    [JsonPropertyName("probability")]
+    public double Probability { get; set; }
+
+    [JsonPropertyName("cumulativeProbability")]
+    public double CumulativeProbability { get; set; }
+
+    [JsonPropertyName("complementProbability")]
+    public double ComplementProbability { get; set; }
 }
 
 public class QueueMetricItem
@@ -50,6 +66,12 @@ public class QueueCalcResponse
 
     [JsonPropertyName("results")]
     public List<QueueMetricItem> Results { get; set; } = new();
+
+    [JsonPropertyName("stateDistributions")]
+    public List<ProbabilityBin> StateDistributions { get; set; } = new();
+
+    [JsonPropertyName("cdfNote")]
+    public string? CdfNote { get; set; }
 
     [JsonPropertyName("warning")]
     public string? Warning { get; set; }
@@ -323,6 +345,18 @@ public class SimulationResponse
 
     [JsonPropertyName("excessDelayProportion")]
     public double ExcessDelayProportion { get; set; } // P(D_i > threshold), Law Prob 1.7f
+
+    [JsonPropertyName("cumulativeDelayProportion")]
+    public double CumulativeDelayProportion { get; set; } // P(D_i <= threshold) = 1 - P(D_i > threshold)
+
+    [JsonPropertyName("zeroWaitProbability")]
+    public double ZeroWaitProbability { get; set; } // P(D_i = 0)
+
+    [JsonPropertyName("queueStateDistribution")]
+    public List<ProbabilityBin> QueueStateDistribution { get; set; } = new();
+
+    [JsonPropertyName("delayDistribution")]
+    public List<ProbabilityBin> DelayDistribution { get; set; } = new();
 
     [JsonPropertyName("priorityStats")]
     public List<PriorityStat> PriorityStats { get; set; } = new();

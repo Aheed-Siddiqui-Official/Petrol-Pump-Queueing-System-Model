@@ -159,13 +159,20 @@
       </div>
 
       <div class="form-group">
-        <label for="displayUnit">Output Display Unit
-          <select id="displayUnit">
-            <option value="seconds">Seconds</option>
-            <option value="minutes" selected>Minutes</option>
-            <option value="hours">Hours</option>
-          </select>
-        </label>
+        <div class="form-row two-col">
+          <label for="displayUnit">Output Display Unit
+            <select id="displayUnit">
+              <option value="seconds">Seconds</option>
+              <option value="minutes" selected>Minutes</option>
+              <option value="hours">Hours</option>
+            </select>
+          </label>
+          <div id="calcWaitWrap">
+            <label for="calcWaitThreshold">Target Wait Limit (t)
+              <input id="calcWaitThreshold" type="number" step="any" min="0" placeholder="Default: 1">
+            </label>
+          </div>
+        </div>
       </div>
 
       <div class="buttons">
@@ -211,6 +218,27 @@
 
       <!-- Result Metric Cards -->
       <div id="cards" class="cards"></div>
+
+      <!-- Analytical Cumulative Probability Distribution -->
+      <div id="calcCdfBox" class="cdf-panel" hidden>
+        <div class="cdf-head">
+          <h3>Cumulative Probability Distribution P(N &le; n)</h3>
+          <span id="calcCdfNote" class="viz-sub"></span>
+        </div>
+        <div id="calcCdfTableWrap" class="table-scroll">
+          <table class="sim-table cdf-table" id="calcCdfTable">
+            <thead>
+              <tr>
+                <th>STATE (N)</th>
+                <th>P(N = n)</th>
+                <th>CUMULATIVE P(N &le; n)</th>
+                <th>TAIL P(N &gt; n)</th>
+              </tr>
+            </thead>
+            <tbody id="calcCdfTableBody"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </div>
 </div>
@@ -467,6 +495,16 @@
             <strong id="simExcessDelayVal" class="stat-num">0.0%</strong>
             <span class="stat-unit">delayed</span>
           </div>
+          <div class="stat-row">
+            <span class="stat-label" id="simCumDelayLabel">Cumulative prob P(D &le; &tau;)</span>
+            <strong id="simCumDelayVal" class="stat-num">0.0%</strong>
+            <span class="stat-unit">within &tau;</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">Zero-wait prob P(D = 0)</span>
+            <strong id="simZeroWaitVal" class="stat-num">0.0%</strong>
+            <span class="stat-unit">no wait</span>
+          </div>
         </div>
 
         <!-- 2. In The Whole System -->
@@ -597,6 +635,53 @@
             </thead>
             <tbody id="traceTableBody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Empirical Cumulative Probability Tables (Queue State & Delay CDF) -->
+      <div id="simCdfGrid" class="viz-grid-two" hidden>
+        <div class="trace-container">
+          <div class="trace-head">
+            <div class="trace-title-group">
+              <h3>Queue State Cumulative Probability</h3>
+              <span class="trace-sub">Time-weighted P(Q = q) &amp; P(Q &le; q)</span>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="sim-table cdf-table" id="simQueueCdfTable">
+              <thead>
+                <tr>
+                  <th>QUEUE (Q)</th>
+                  <th>PROB P(Q = q)</th>
+                  <th>CUMULATIVE P(Q &le; q)</th>
+                  <th>TAIL P(Q &gt; q)</th>
+                </tr>
+              </thead>
+              <tbody id="simQueueCdfBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="trace-container">
+          <div class="trace-head">
+            <div class="trace-title-group">
+              <h3>Delay Cumulative Probability CDF</h3>
+              <span class="trace-sub">Empirical F(t) = P(D &le; t) &amp; exceedance</span>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="sim-table cdf-table" id="simDelayCdfTable">
+              <thead>
+                <tr>
+                  <th>DELAY THRESHOLD</th>
+                  <th>INTERVAL &Delta;F</th>
+                  <th>CUMULATIVE P(D &le; t)</th>
+                  <th>TAIL P(D &gt; t)</th>
+                </tr>
+              </thead>
+              <tbody id="simDelayCdfBody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
 

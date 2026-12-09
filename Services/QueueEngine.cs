@@ -38,6 +38,11 @@ public class QueueEngine
         {
             throw new ArgumentException("Unknown display unit. Supported units: seconds, minutes, hours.");
         }
+        if (request.WaitThreshold is < 0)
+        {
+            throw new ArgumentException("Target wait threshold must be 0 or greater.");
+        }
+        double targetT = request.WaitThreshold ?? 1.0;
 
         var arr = ReadSide(request.Arrival, "Arrival", displayUnit, model.StartsWith("GG"));
         var svc = ReadSide(request.Service, "Service", displayUnit, model != "MM1" && model != "MMC");
@@ -64,18 +69,21 @@ public class QueueEngine
         }
 
         double lq, wq, p0;
+        double? exactWaitProb = null;
 
         switch (model)
         {
             case "MM1":
                 p0 = 1.0 - rho;
                 lq = Math.Pow(rho, 2) / (1.0 - rho);
+                exactWaitProb = rho;
                 break;
 
             case "MMC":
                 var (p0Mmc, erlangC) = CalculateErlangC(c, r, rho);
                 p0 = p0Mmc;
                 lq = (erlangC * rho) / (1.0 - rho);
+                exactWaitProb = erlangC;
                 break;
 
             case "MG1": // Pollaczek-Khinchine Formula
@@ -126,12 +134,31 @@ public class QueueEngine
             new() { Key = "p0", Label = "Idle Probability (P0)", Value = Math.Round(p0, 4), Unit = string.Empty }
         };
 
+        var stateDistributions = new List<ProbabilityBin>();
+        string cdfNote;
+        if (exactWaitProb.HasValue)
+        {
+            double cProb = exactWaitProb.Value;
+            double pNoWait = 1.0 - cProb;
+            double cumWaitProb = 1.0 - cProb * Math.Exp(-(c * mu - lambda) * targetT);
+            results.Add(new QueueMetricItem { Key = "pNoWait", Label = "No-Wait Prob P(Wq = 0)", Value = Math.Round(pNoWait, 4), Unit = string.Empty });
+            results.Add(new QueueMetricItem { Key = "cumWait", Label = $"Cum. Wait CDF P(Wq ≤ {F(targetT)} {one})", Value = Math.Round(cumWaitProb, 4), Unit = string.Empty });
+            stateDistributions = BuildMarkovStateDistribution(c, r, p0);
+            cdfNote = $"Exact Markovian steady-state system-size CDF P(N ≤ n) and delay CDF F(t) = 1 - C·exp(-(cμ - λ)t) evaluated at t = {F(targetT)} {one}.";
+        }
+        else
+        {
+            cdfNote = "General (G) analytical models provide moment-based averages (Lq, Wq, L, W) only. Use Tab 2 Discrete-Event Simulator for empirical cumulative probabilities P(Q ≤ q) and P(D ≤ t).";
+        }
+
         return new QueueCalcResponse
         {
             Model = model,
             Servers = c,
             IsStable = true,
-            Results = results
+            Results = results,
+            StateDistributions = stateDistributions,
+            CdfNote = cdfNote
         };
     }
 
@@ -296,8 +323,11 @@ public class QueueEngine
         double totalOfDelays = 0.0;
         int numCustsDelayed = 0;
         int excessDelayCount = 0;
+        int zeroWaitCount = 0;
         int maxQueueLen = 0;
         int arrivedCount = 0;
+        var queueStateTime = new Dictionary<int, double>();
+        var delaySamples = new List<double>();
         int departedCount = 0;
         double sumInterArrival = 0.0;
         int interArrivalCount = 0;
@@ -364,6 +394,7 @@ public class QueueEngine
             }
 
             int qLen = waitingQueue.Count;
+            queueStateTime[qLen] = queueStateTime.TryGetValue(qLen, out var qAcc) ? qAcc + dt : dt;
             areaNumInQ += qLen * dt;
             areaNumInSys += (qLen + busyCount) * dt;
             areaServerStatus += busyCount * dt;
@@ -500,6 +531,8 @@ public class QueueEngine
 
                 numCustsDelayed++;
                 totalOfDelays += wait;
+                delaySamples.Add(wait);
+                if (wait <= 1e-9) zeroWaitCount++;
                 if (wait > delayThreshold) excessDelayCount++;
 
                 traceRows[selected.Id] = new SimulationTraceRow
@@ -611,6 +644,10 @@ public class QueueEngine
         int waitDenom = Math.Max(1, rows.Count);
         double waitedPct = Math.Round((double)waitedCount / waitDenom * 100.0, 1);
         double excessDelayProp = numCustsDelayed > 0 ? Math.Round((double)excessDelayCount / numCustsDelayed, 4) : 0.0;
+        double cumDelayProp = Math.Round(1.0 - excessDelayProp, 4);
+        double zeroWaitProb = numCustsDelayed > 0 ? Math.Round((double)zeroWaitCount / numCustsDelayed, 4) : 1.0;
+        var queueStateDist = BuildQueueStateDistribution(queueStateTime, simTime);
+        var delayDist = BuildDelayDistribution(delaySamples, delayThreshold);
 
         var priorityStats = new List<PriorityStat>();
         if (isPriorityMode)
@@ -665,6 +702,10 @@ public class QueueEngine
             RemainingInService = remainingInService,
             DelayThreshold = Math.Round(delayThreshold, 4),
             ExcessDelayProportion = excessDelayProp,
+            CumulativeDelayProportion = cumDelayProp,
+            ZeroWaitProbability = zeroWaitProb,
+            QueueStateDistribution = queueStateDist,
+            DelayDistribution = delayDist,
             PriorityStats = priorityStats,
             QueueStepHistory = queueSteps,
             Rows = rows
@@ -677,6 +718,155 @@ public class QueueEngine
         if (r.Equals("DelaysCompleted", StringComparison.OrdinalIgnoreCase)) return "DelaysCompleted";
         if (r.Equals("FixedTime", StringComparison.OrdinalIgnoreCase)) return "FixedTime";
         return "CustomersCompleted";
+    }
+
+    private List<ProbabilityBin> BuildMarkovStateDistribution(int c, double r, double p0)
+    {
+        var list = new List<ProbabilityBin>();
+        double pn = p0;
+        double cum = 0.0;
+        const int maxStates = 10;
+
+        for (int n = 0; n <= maxStates; n++)
+        {
+            if (n > 0) pn *= (n < c) ? (r / n) : (r / c);
+            cum = Math.Min(1.0, cum + pn);
+            list.Add(new ProbabilityBin
+            {
+                Label = $"N = {n}",
+                Probability = Math.Round(pn, 4),
+                CumulativeProbability = Math.Round(cum, 4),
+                ComplementProbability = Math.Round(Math.Max(0.0, 1.0 - cum), 4)
+            });
+            if (cum >= 0.9999) break;
+        }
+
+        if (cum < 0.9999)
+        {
+            list.Add(new ProbabilityBin
+            {
+                Label = $"N ≥ {maxStates + 1}",
+                Probability = Math.Round(Math.Max(0.0, 1.0 - cum), 4),
+                CumulativeProbability = 1.0,
+                ComplementProbability = 0.0
+            });
+        }
+        else if (list.Count > 0)
+        {
+            list[^1].CumulativeProbability = 1.0;
+            list[^1].ComplementProbability = 0.0;
+        }
+
+        return list;
+    }
+
+    private static List<ProbabilityBin> BuildQueueStateDistribution(Dictionary<int, double> stateTime, double totalTime)
+    {
+        if (totalTime <= 0.0 || stateTime.Count == 0)
+        {
+            return new List<ProbabilityBin>
+            {
+                new() { Label = "Q = 0", Probability = 1.0, CumulativeProbability = 1.0, ComplementProbability = 0.0 }
+            };
+        }
+
+        int maxQ = stateTime.Keys.Max();
+        const int cap = 10;
+        int limit = Math.Min(maxQ, cap);
+        var list = new List<ProbabilityBin>();
+        double cum = 0.0;
+
+        for (int q = 0; q <= limit; q++)
+        {
+            double p = (stateTime.TryGetValue(q, out var dt) ? dt : 0.0) / totalTime;
+            cum = Math.Min(1.0, cum + p);
+            list.Add(new ProbabilityBin
+            {
+                Label = $"Q = {q}",
+                Probability = Math.Round(p, 4),
+                CumulativeProbability = Math.Round(cum, 4),
+                ComplementProbability = Math.Round(Math.Max(0.0, 1.0 - cum), 4)
+            });
+        }
+
+        if (maxQ > cap)
+        {
+            double tailDt = stateTime.Where(kv => kv.Key > cap).Sum(kv => kv.Value);
+            double tailP = tailDt / totalTime;
+            list.Add(new ProbabilityBin
+            {
+                Label = $"Q ≥ {cap + 1}",
+                Probability = Math.Round(tailP, 4),
+                CumulativeProbability = 1.0,
+                ComplementProbability = 0.0
+            });
+        }
+        else if (list.Count > 0)
+        {
+            list[^1].CumulativeProbability = 1.0;
+            list[^1].ComplementProbability = 0.0;
+        }
+
+        return list;
+    }
+
+    private static List<ProbabilityBin> BuildDelayDistribution(List<double> delays, double threshold)
+    {
+        if (delays.Count == 0)
+        {
+            return new List<ProbabilityBin>
+            {
+                new() { Label = "D = 0 (No Wait)", Probability = 1.0, CumulativeProbability = 1.0, ComplementProbability = 0.0 }
+            };
+        }
+
+        double maxD = delays.Max();
+        var rawLimits = new List<double> { 0.0 };
+        if (maxD > 1e-6)
+        {
+            rawLimits.Add(maxD * 0.25);
+            rawLimits.Add(maxD * 0.50);
+            rawLimits.Add(maxD * 0.75);
+            if (threshold > 1e-6 && threshold < maxD - 1e-6) rawLimits.Add(threshold);
+            rawLimits.Add(maxD);
+        }
+
+        var distinct = rawLimits
+            .Where(x => x >= 0.0 && x <= maxD + 1e-9)
+            .OrderBy(x => x)
+            .Aggregate(new List<double>(), (acc, val) =>
+            {
+                bool keepExactThreshold = threshold > 1e-6 && Math.Abs(val - threshold) < 1e-6;
+                if (acc.Count == 0 || val - acc[^1] > Math.Max(1e-6, maxD * 0.05) || keepExactThreshold)
+                    acc.Add(val);
+                return acc;
+            });
+
+        if (distinct.Count == 0 || maxD - distinct[^1] > 1e-6) distinct.Add(maxD);
+
+        var list = new List<ProbabilityBin>();
+        double prevCum = 0.0;
+        foreach (double limit in distinct)
+        {
+            int count = delays.Count(d => d <= limit + 1e-9);
+            double cum = (double)count / delays.Count;
+            double prob = Math.Max(0.0, cum - prevCum);
+            prevCum = cum;
+            list.Add(new ProbabilityBin
+            {
+                Label = limit <= 1e-9 ? "D = 0 (No Wait)" : $"D ≤ {F(limit)}",
+                Probability = Math.Round(prob, 4),
+                CumulativeProbability = Math.Round(cum, 4),
+                ComplementProbability = Math.Round(Math.Max(0.0, 1.0 - cum), 4)
+            });
+        }
+
+        if (list.Count > 0)
+        {
+            list[^1].CumulativeProbability = 1.0;
+            list[^1].ComplementProbability = 0.0;
+        }
+        return list;
     }
 
     private static string NormalizeModelName(string rawModel, int c) => rawModel switch

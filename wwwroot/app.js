@@ -29,9 +29,11 @@ const METRIC_CONFIG = {
   rho: { icon: '⚡', label: 'Utilization (ρ)', desc: 'Pump capacity load fraction', colorClass: 'metric-rho' },
   Lq:  { icon: '🚗', label: 'Mean Number in Queue (Lq)', desc: 'Average vehicles waiting in line', colorClass: 'metric-lq' },
   Wq:  { icon: '⏳', label: 'Mean Wait in Queue (Wq)', desc: 'Average delay before fueling starts', colorClass: 'metric-wq' },
-  L:   { icon: '⛽', label: 'Mean Number in System (L)', desc: 'Total vehicles at station (line + pump)', colorClass: 'metric-l' },
-  W:   { icon: '⏱️', label: 'Mean Wait in System (W)', desc: 'Total duration (waiting + fueling)', colorClass: 'metric-w' },
-  p0:  { icon: '💤', label: 'Idle Probability (P₀)', desc: 'Probability pump has zero customers', colorClass: 'metric-p0' }
+  L:       { icon: '⛽', label: 'Mean Number in System (L)', desc: 'Total vehicles at station (line + pump)', colorClass: 'metric-l' },
+  W:       { icon: '⏱️', label: 'Mean Wait in System (W)', desc: 'Total duration (waiting + fueling)', colorClass: 'metric-w' },
+  p0:      { icon: '💤', label: 'Idle Probability (P₀)', desc: 'Probability pump has zero customers', colorClass: 'metric-p0' },
+  pNoWait: { icon: '🟢', label: 'No-Wait Prob P(Wq = 0)', desc: 'Probability arrival enters pump immediately', colorClass: 'metric-p0' },
+  cumWait: { icon: '📈', label: 'Cum. Wait CDF P(Wq ≤ t)', desc: 'Cumulative probability delay stays within t', colorClass: 'metric-l' }
 };
 
 const simState = {
@@ -106,6 +108,9 @@ function refreshAnalyticalForm() {
   const svcSdRow = $('svcSdRow');
   if (svcSdRow) svcSdRow.hidden = (model === 'MM1' || model === 'MMC');
 
+  const calcWaitWrap = $('calcWaitWrap');
+  if (calcWaitWrap) calcWaitWrap.hidden = (model !== 'MM1' && model !== 'MMC');
+
   // Dynamic labels
   const arrValueLabel = $('arrValueLabel');
   if (arrValueLabel) {
@@ -132,6 +137,8 @@ async function handleCalculateAnalytical() {
   const arrSd = parseFloat($('arrSd')?.value);
   const svcVal = parseFloat($('svcValue')?.value);
   const svcSd = parseFloat($('svcSd')?.value);
+  const waitThresholdRaw = parseFloat($('calcWaitThreshold')?.value);
+  const waitThreshold = (!isNaN(waitThresholdRaw) && waitThresholdRaw >= 0) ? waitThresholdRaw : null;
 
   if (!arrVal || arrVal <= 0 || !svcVal || svcVal <= 0) {
     showAnalyticalError('Please enter valid positive values for arrival and service.');
@@ -142,6 +149,7 @@ async function handleCalculateAnalytical() {
     model,
     servers,
     displayUnit,
+    waitThreshold,
     arrival: {
       unit: $('arrUnit')?.value || 'minutes',
       type: $('arrType')?.value || 'time',
@@ -224,7 +232,7 @@ function renderAnalyticalResults(data) {
       <div class="card ${meta.colorClass}">
         <div class="card-head">
           <span class="card-icon">${meta.icon}</span>
-          <span class="card-label">${meta.label}</span>
+          <span class="card-label">${escapeHtml(item.label || meta.label)}</span>
         </div>
         <div class="card-val">${item.value.toFixed(4)} <span class="card-unit">${escapeHtml(item.unit)}</span></div>
         <div class="card-desc">${meta.desc}</div>
@@ -232,6 +240,24 @@ function renderAnalyticalResults(data) {
     `;
   }).join('');
   setHtml('cards', cardsHtml);
+
+  // Cumulative Probability Distribution table (exact for M/M/1 & M/M/c)
+  const distRows = Array.isArray(data.stateDistributions) ? data.stateDistributions : [];
+  if (data.cdfNote || distRows.length > 0) {
+    setHidden('calcCdfBox', false);
+    setText('calcCdfNote', data.cdfNote || '');
+    setHidden('calcCdfTableWrap', distRows.length === 0);
+    setHtml('calcCdfTableBody', distRows.map((b) => `
+      <tr>
+        <td><strong>${escapeHtml(b.label)}</strong></td>
+        <td>${(b.probability * 100).toFixed(2)}% <span class="card-unit">(${b.probability.toFixed(4)})</span></td>
+        <td><strong>${(b.cumulativeProbability * 100).toFixed(2)}%</strong> <span class="card-unit">(${b.cumulativeProbability.toFixed(4)})</span></td>
+        <td>${(b.complementProbability * 100).toFixed(2)}%</td>
+      </tr>
+    `).join(''));
+  } else {
+    setHidden('calcCdfBox', true);
+  }
 }
 
 function showAnalyticalError(msg) {
@@ -243,6 +269,7 @@ function showAnalyticalError(msg) {
   }
   setHidden('gaugeBox', true);
   setHidden('cards', true);
+  setHidden('calcCdfBox', true);
   setClass('systemStatus', 'status-badge status-unstable');
   setText('systemStatus', 'Error');
 }
@@ -252,6 +279,7 @@ function clearAnalyticalForm() {
   setVal('arrSd', '');
   setVal('svcValue', '');
   setVal('svcSd', '');
+  setVal('calcWaitThreshold', '');
   const msgEl = $('message');
   if (msgEl) {
     msgEl.hidden = false;
@@ -260,6 +288,7 @@ function clearAnalyticalForm() {
   }
   setHidden('gaugeBox', true);
   setHidden('cards', true);
+  setHidden('calcCdfBox', true);
   setClass('systemStatus', 'status-badge status-ready');
   setText('systemStatus', 'Ready');
 }
@@ -580,6 +609,9 @@ function renderSimulationResults(data) {
   setText('simMaxQueueVal', data.maxQueueLength || 0);
   setHtml('simExcessDelayLabel', `Delayed &gt; ${(data.delayThreshold || 0).toFixed(2)} ${unit.slice(0, -1)}`);
   setText('simExcessDelayVal', `${((data.excessDelayProportion || 0) * 100).toFixed(1)}%`);
+  setHtml('simCumDelayLabel', `Cumulative P(D &le; ${(data.delayThreshold || 0).toFixed(2)})`);
+  setText('simCumDelayVal', `${((data.cumulativeDelayProportion ?? (1 - (data.excessDelayProportion || 0))) * 100).toFixed(1)}%`);
+  setText('simZeroWaitVal', `${((data.zeroWaitProbability || 0) * 100).toFixed(1)}%`);
 
   setText('simLVal', (data.avgNumberSystem || 0).toFixed(4));
   setText('simWVal', (data.avgTimeSystem || 0).toFixed(4));
@@ -615,6 +647,9 @@ function renderSimulationResults(data) {
 
   // Simulation Trace Table
   renderTraceTable(rows, unit);
+
+  // Empirical Cumulative Probability Tables
+  renderSimProbabilityTables(data);
 
   // 5 Compulsory Visualizations
   renderGanttChart(rows, data.servers, data.totalSimulationTime, prioModeText.includes('Priority'), unit);
@@ -730,7 +765,30 @@ function renderTraceTable(rows, timeUnit) {
 
   setHtml('traceTableBody', html);
   const truncNote = rows.length > 150 ? ` — showing first 150 of ${rows.length} rows` : '';
-  setText('traceSubTitle', `(${rows.length} vehicles, times in ${timeUnit}${truncNote})`);
+  setText('traceSubTitle', `(${rows.length} vehicles, times in ${timeUnit}, Random U = F(X)${truncNote})`);
+}
+
+function renderProbRows(bins) {
+  return (Array.isArray(bins) ? bins : []).map((b) => `
+    <tr>
+      <td><strong>${escapeHtml(b.label)}</strong></td>
+      <td>${(b.probability * 100).toFixed(2)}%</td>
+      <td><strong>${(b.cumulativeProbability * 100).toFixed(2)}%</strong> <span class="card-unit">(${b.cumulativeProbability.toFixed(4)})</span></td>
+      <td>${(b.complementProbability * 100).toFixed(2)}%</td>
+    </tr>
+  `).join('');
+}
+
+function renderSimProbabilityTables(data) {
+  const qBins = Array.isArray(data.queueStateDistribution) ? data.queueStateDistribution : [];
+  const dBins = Array.isArray(data.delayDistribution) ? data.delayDistribution : [];
+  if (qBins.length === 0 && dBins.length === 0) {
+    setHidden('simCdfGrid', true);
+    return;
+  }
+  setHidden('simCdfGrid', false);
+  setHtml('simQueueCdfBody', renderProbRows(qBins));
+  setHtml('simDelayCdfBody', renderProbRows(dBins));
 }
 
 function copyTraceTable() {

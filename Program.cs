@@ -173,8 +173,15 @@ static void RunSelfVerificationTests()
     double rhoMm1 = calcMm1.Results.First(r => r.Key == "rho").Value;
     double lqMm1 = calcMm1.Results.First(r => r.Key == "Lq").Value;
     double wqMm1 = calcMm1.Results.First(r => r.Key == "Wq").Value;
-    bool mm1Ok = Math.Abs(rhoMm1 - 0.5) < 0.001 && Math.Abs(lqMm1 - 0.5) < 0.001 && Math.Abs(wqMm1 - 2.0) < 0.001;
-    Console.WriteLine($"  - M/M/1: rho={rhoMm1:F3}, Lq={lqMm1:F3}, Wq={wqMm1:F2} min -> {(mm1Ok ? "✓ PASS" : "✗ FAIL")}");
+    double pNoWaitMm1 = calcMm1.Results.First(r => r.Key == "pNoWait").Value;
+    double cumWaitMm1 = calcMm1.Results.First(r => r.Key == "cumWait").Value;
+    double expectedCumMm1 = 1.0 - 0.5 * Math.Exp(-0.25);
+    bool mm1CdfOk = Math.Abs(pNoWaitMm1 - 0.5) < 0.001
+        && Math.Abs(cumWaitMm1 - expectedCumMm1) < 0.001
+        && calcMm1.StateDistributions.Count >= 5
+        && Math.Abs(calcMm1.StateDistributions[^1].CumulativeProbability - 1.0) < 0.001;
+    bool mm1Ok = Math.Abs(rhoMm1 - 0.5) < 0.001 && Math.Abs(lqMm1 - 0.5) < 0.001 && Math.Abs(wqMm1 - 2.0) < 0.001 && mm1CdfOk;
+    Console.WriteLine($"  - M/M/1: rho={rhoMm1:F3}, Lq={lqMm1:F3}, Wq={wqMm1:F2} min, P(Wq<=1)={cumWaitMm1:F4} -> {(mm1Ok ? "✓ PASS" : "✗ FAIL")}");
     if (mm1Ok) passed++;
 
     total++;
@@ -192,8 +199,15 @@ static void RunSelfVerificationTests()
     // Lq = (0.3333 * 0.5) / 0.5 = 0.3333
     double rhoMmc = calcMmc.Results.First(r => r.Key == "rho").Value;
     double lqMmc = calcMmc.Results.First(r => r.Key == "Lq").Value;
-    bool mmcOk = Math.Abs(rhoMmc - 0.5) < 0.001 && Math.Abs(lqMmc - 0.3333) < 0.01;
-    Console.WriteLine($"  - M/M/2 (Erlang-C): rho={rhoMmc:F3}, Lq={lqMmc:F4} -> {(mmcOk ? "✓ PASS" : "✗ FAIL")}");
+    double pNoWaitMmc = calcMmc.Results.First(r => r.Key == "pNoWait").Value;
+    double cumWaitMmc = calcMmc.Results.First(r => r.Key == "cumWait").Value;
+    double expectedCumMmc = 1.0 - (1.0 / 3.0) * Math.Exp(-0.5);
+    bool mmcCdfOk = Math.Abs(pNoWaitMmc - 0.6667) < 0.001
+        && Math.Abs(cumWaitMmc - expectedCumMmc) < 0.001
+        && Math.Abs(calcMmc.StateDistributions[1].CumulativeProbability - pNoWaitMmc) < 0.001
+        && Math.Abs(calcMmc.StateDistributions[^1].CumulativeProbability - 1.0) < 0.001;
+    bool mmcOk = Math.Abs(rhoMmc - 0.5) < 0.001 && Math.Abs(lqMmc - 0.3333) < 0.01 && mmcCdfOk;
+    Console.WriteLine($"  - M/M/2 (Erlang-C): rho={rhoMmc:F3}, Lq={lqMmc:F4}, P(Wq=0)={pNoWaitMmc:F4}, P(Wq<=1)={cumWaitMmc:F4} -> {(mmcOk ? "✓ PASS" : "✗ FAIL")}");
     if (mmcOk) passed++;
 
     // TEST 4: UNSTABLE OVERLOAD HANDLING (rho >= 1.0)
@@ -238,8 +252,12 @@ static void RunSelfVerificationTests()
         && lawRes.NumCustsDelayed == 6
         && Math.Abs(lawRes.AvgWaitQueue - 0.95) < 0.001
         && Math.Abs(lawRes.AvgQueueLength - (9.9 / 8.6)) < 0.002
-        && Math.Abs(lawRes.SimulatedUtilization - (7.7 / 8.6)) < 0.002;
-    Console.WriteLine($"  - T(6)={lawRes.TotalSimulationTime:F2} (Exp 8.60), d_hat={lawRes.AvgWaitQueue:F4} (0.9500), q_hat={lawRes.AvgQueueLength:F4} (1.1512), u_hat={lawRes.SimulatedUtilization:F4} (0.8953) -> {(lawOk ? "✓ PASS" : "✗ FAIL")}");
+        && Math.Abs(lawRes.SimulatedUtilization - (7.7 / 8.6)) < 0.002
+        && lawRes.QueueStateDistribution.Count >= 2
+        && Math.Abs(lawRes.QueueStateDistribution[^1].CumulativeProbability - 1.0) < 0.001
+        && lawRes.DelayDistribution.Count >= 2
+        && Math.Abs(lawRes.DelayDistribution[^1].CumulativeProbability - 1.0) < 0.001;
+    Console.WriteLine($"  - T(6)={lawRes.TotalSimulationTime:F2} (Exp 8.60), d_hat={lawRes.AvgWaitQueue:F4}, q_hat={lawRes.AvgQueueLength:F4}, P(Q<=max)=1.0, P(D<=max)=1.0 -> {(lawOk ? "✓ PASS" : "✗ FAIL")}");
     if (lawOk) passed++;
 
     // TEST 6: LAW SEC. 1.4.6 FIXED HORIZON (T=480), SEC. 1.4.5 MULTI-REPLICATION (R=5) & PROB. 1.20 RANDOM IDLE SERVER
@@ -265,8 +283,11 @@ static void RunSelfVerificationTests()
         && fixedRes.ReplicationStats != null
         && fixedRes.IndirectAvgTimeSystem.HasValue
         && Math.Abs(fixedRes.IndirectAvgTimeSystem.Value - (fixedRes.AvgWaitQueue + 1.2)) < 0.001
-        && fixedRes.AvgNumberSystem >= fixedRes.AvgQueueLength;
-    Console.WriteLine($"  - T={fixedRes.TotalSimulationTime:F1}, Reps={fixedRes.ReplicationResults.Count}, Mean d_hat={fixedRes.ReplicationStats?.MeanDelayQueue:F4}±{fixedRes.ReplicationStats?.CiHalfDelayQueue:F4}, l_hat={fixedRes.AvgNumberSystem:F4} >= q_hat={fixedRes.AvgQueueLength:F4} -> {(fixedOk ? "✓ PASS" : "✗ FAIL")}");
+        && fixedRes.AvgNumberSystem >= fixedRes.AvgQueueLength
+        && Math.Abs(fixedRes.CumulativeDelayProportion + fixedRes.ExcessDelayProportion - 1.0) < 0.001
+        && Math.Abs(fixedRes.QueueStateDistribution[^1].CumulativeProbability - 1.0) < 0.001
+        && Math.Abs(fixedRes.DelayDistribution[^1].CumulativeProbability - 1.0) < 0.001;
+    Console.WriteLine($"  - T={fixedRes.TotalSimulationTime:F1}, Reps={fixedRes.ReplicationResults.Count}, P(D<=tau)={fixedRes.CumulativeDelayProportion:F4}, l_hat={fixedRes.AvgNumberSystem:F4} >= q_hat={fixedRes.AvgQueueLength:F4} -> {(fixedOk ? "✓ PASS" : "✗ FAIL")}");
     if (fixedOk) passed++;
 
     Console.WriteLine("\n================================================================================");
