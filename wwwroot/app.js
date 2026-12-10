@@ -416,33 +416,27 @@ function syncSimDistributions() {
 }
 
 function updateDistExtraFields() {
-  const arrDist = $('simArrDist')?.value || 'Exponential';
-  const svcDist = $('simSvcDist')?.value || 'Exponential';
+  ['Arr', 'Svc'].forEach((side) => {
+    const dist = $(`sim${side}Dist`)?.value || 'Exponential';
+    const extra = $(`sim${side}ExtraRow`);
+    if (!extra) return;
 
-  const arrExtra = $('simArrExtraRow');
-  const svcExtra = $('simSvcExtraRow');
+    const isEmpirical = dist === 'Empirical';
+    extra.hidden = (dist === 'Exponential' || dist === 'Deterministic');
+    extra.classList.toggle('two-col', !isEmpirical);
 
-  if (arrExtra) {
-    arrExtra.hidden = (arrDist === 'Exponential' || arrDist === 'Deterministic');
-    const pA = $('simArrParamALabel');
-    const pB = $('simArrParamBLabel');
+    const pAField = $(`sim${side}ParamAField`);
+    if (pAField) pAField.hidden = isEmpirical;
+    if (isEmpirical) setVal(`sim${side}ParamA`, '');
+
+    const pA = $(`sim${side}ParamALabel`);
+    const pB = $(`sim${side}ParamBLabel`);
     if (pA && pB) {
-      if (arrDist === 'Uniform') { pA.textContent = 'Min (a)'; pB.textContent = 'Max (b)'; }
-      else if (arrDist === 'Gamma') { pA.textContent = 'Shape (k)'; pB.textContent = 'Scale (θ) / Std Dev'; }
-      else { pA.textContent = 'Param A'; pB.textContent = 'Std Dev (σ)'; }
+      if (dist === 'Uniform') { pA.textContent = 'Min (a)'; pB.textContent = 'Max (b)'; }
+      else if (dist === 'Gamma') { pA.textContent = 'Shape (k)'; pB.textContent = 'Scale (θ) / Std Dev'; }
+      else { pB.textContent = 'Std Dev (σ)'; }
     }
-  }
-
-  if (svcExtra) {
-    svcExtra.hidden = (svcDist === 'Exponential' || svcDist === 'Deterministic');
-    const pA = $('simSvcParamALabel');
-    const pB = $('simSvcParamBLabel');
-    if (pA && pB) {
-      if (svcDist === 'Uniform') { pA.textContent = 'Min (a)'; pB.textContent = 'Max (b)'; }
-      else if (svcDist === 'Gamma') { pA.textContent = 'Shape (k)'; pB.textContent = 'Scale (θ) / Std Dev'; }
-      else { pA.textContent = 'Param A'; pB.textContent = 'Std Dev (σ)'; }
-    }
-  }
+  });
 }
 
 function updateSimLabels() {
@@ -516,7 +510,7 @@ async function handleRunSimulation() {
       type: simState.arrType,
       value: arrVal,
       sd: !isNaN(arrB) ? arrB : 0,
-      paramA: !isNaN(arrA) ? arrA : null,
+      paramA: $('simArrDist')?.value !== 'Empirical' && !isNaN(arrA) ? arrA : null,
       paramB: !isNaN(arrB) ? arrB : null
     },
     service: {
@@ -525,7 +519,7 @@ async function handleRunSimulation() {
       type: simState.svcType,
       value: svcVal,
       sd: !isNaN(svcB) ? svcB : 0,
-      paramA: !isNaN(svcA) ? svcA : null,
+      paramA: $('simSvcDist')?.value !== 'Empirical' && !isNaN(svcA) ? svcA : null,
       paramB: !isNaN(svcB) ? svcB : null
     }
   };
@@ -798,7 +792,11 @@ function copyTraceTable() {
 
 function clearSimulator() {
   setVal('simArrValue', '');
+  setVal('simArrParamA', '');
+  setVal('simArrParamB', '');
   setVal('simSvcValue', '');
+  setVal('simSvcParamA', '');
+  setVal('simSvcParamB', '');
   setVal('simSeed', '');
   setHidden('simResultPanel', true);
 }
